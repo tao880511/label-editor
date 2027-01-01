@@ -6,6 +6,7 @@ button:hover { background: #eef3fb; border-color: #7aa7e8; }
 button.active { background: #d7e6fc; border-color: #1a73e8; color: #174ea6; }
 button.primary { background: #1a73e8; color: #fff; border-color: #1a73e8; }
 button.primary:hover { background: #1765cc; }
+button:disabled { opacity: 0.48; cursor: not-allowed; pointer-events: none; }
 input, select, textarea { font-family: inherit; font-size: 12.5px; padding: 4px 6px; border: 1px solid #c9ced6; border-radius: 4px; background: #fff; color: #222; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: #1a73e8; }
 .hint { color: #666; font-size: 12px; line-height: 1.5; }
@@ -129,6 +130,9 @@ details summary { cursor: pointer; color: #1a56c4; margin: 6px 0 2px; font-size:
 #dataTableWrap tr.unchecked td { opacity: 0.52; }
 #dataTableWrap tr { cursor: pointer; }
 .warn-text { color: #b45309; }
+.error-text { color: #c62828; font-weight: 600; }
+#sheetSwitchWrap { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #333; white-space: nowrap; }
+#sheetSelect { max-width: 150px; height: 26px; font-size: 12px; }
 
 /* 排版预览弹窗 */
 .modal-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 24px; }
