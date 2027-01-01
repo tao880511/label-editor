@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' data: blob:;">
 <title>标签编辑打印</title>
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -9,32 +10,41 @@
 <header id="toolbar">
   <div class="brand">🏷️ 标签编辑打印</div>
   <div class="tb-group">
-    <button id="btnNew" title="新建模板">📄<span>新建</span></button>
+    <button id="btnNew" title="新建空白模板">📄<span>新建</span></button>
     <button id="btnOpen" title="打开模板 JSON">📂<span>打开</span></button>
-    <button id="btnSave" title="保存模板 JSON">💾<span>保存</span></button>
-    <button id="btnPrint" class="primary" title="直接打印到所选打印机（不弹对话框）">🖨️<span>直接打印</span></button>
-    <button id="btnPrintDialog" title="打印预览/系统对话框（备用）">👁️<span>预览/对话框</span></button>
+    <button id="btnSave" title="保存模板 JSON (Ctrl+S)">💾<span>保存</span></button>
+    <button id="btnPrint" class="primary" title="直接打印到所选打印机 (Ctrl+P)">🖨️<span>直接打印</span></button>
+    <button id="btnPrintDialog" title="排版预览 / 系统打印对话框 / 导出 PDF">👁️<span>排版预览</span></button>
   </div>
   <div class="tb-sep"></div>
   <div class="tb-group">
     <button id="btnUndo" title="撤销 Ctrl+Z">↩️<span>撤销</span></button>
-    <button id="btnRedo" title="重做 Ctrl+Y">↪️<span>重做</span></button>
+    <button id="btnRedo" title="重做 Ctrl+Y / Ctrl+Shift+Z">↪️<span>重做</span></button>
     <button id="btnCopy" title="复制元素 Ctrl+C">⧉<span>复制</span></button>
-    <button id="btnPaste" title="粘贴元素 Ctrl+V">📋<span>粘贴</span></button>
+    <button id="btnPaste" title="粘贴元素或剪贴板图片 Ctrl+V">📋<span>粘贴</span></button>
     <button id="btnDelete" title="删除元素 Delete">🗑️<span>删除</span></button>
   </div>
   <div class="tb-sep"></div>
   <div class="tb-group">
     <button id="btnLabelSettings" title="标签设置">⚙️<span>标签设置</span></button>
     <button id="btnExcel" title="Excel/CSV 批量数据">📊<span>批量数据</span></button>
-    <button id="btnAmazon" title="载入亚马逊 FNSKU 模板">🛒<span>FNSKU模板</span></button>
+    <button id="btnAmazon" title="载入亚马逊 FNSKU 模板 (50×30 双排)">🛒<span>FNSKU模板</span></button>
   </div>
+  <select id="presetSelect" title="切换内置预设模板">
+    <option value="">📑 更多模板…</option>
+    <option value="amazon2">亚马逊 FNSKU (50×30 双排)</option>
+    <option value="amazon1">亚马逊 FNSKU (50×30 单排)</option>
+    <option value="product60x40">通用商品标 (60×40)</option>
+    <option value="shipping100x100">物流外箱标 (100×100)</option>
+    <option value="blank">空白标签 (50×30)</option>
+  </select>
   <div class="tb-spacer"></div>
   <div class="tb-zoom">
-    <button id="zoomOut">－</button>
+    <button id="btnGrid" title="显示/隐藏对齐网格">网格</button>
+    <button id="zoomOut" title="缩小">－</button>
     <span id="zoomLabel">244%</span>
-    <button id="zoomIn">＋</button>
-    <button id="zoomFit">适应</button>
+    <button id="zoomIn" title="放大">＋</button>
+    <button id="zoomFit" title="适应窗口">适应</button>
   </div>
 </header>
 
@@ -47,20 +57,55 @@
     <button data-add="shape"><i>⬜</i>图形</button>
     <button data-add="table"><i>▤</i>表格</button>
     <button id="btnExcelSide"><i>📊</i>Excel</button>
-    <div class="side-tip">点击添加元素<br>拖拽移动<br>拖角缩放<br>方向键微调</div>
+    <div class="side-tip">点击添加<br>拖拽移动<br>拖边缩放<br>方向键微调</div>
   </nav>
 
-  <section id="canvasWrap">
-    <div id="rulerCorner"></div>
-    <canvas id="rulerTop" height="22"></canvas>
-    <canvas id="rulerLeft" width="22"></canvas>
-    <div id="canvasScroll">
-      <div id="stage">
-        <div id="labelCanvas"></div>
+  <div id="centerArea">
+    <section id="canvasWrap">
+      <div id="rulerCorner">mm</div>
+      <canvas id="rulerTop" height="24"></canvas>
+      <canvas id="rulerLeft" width="24"></canvas>
+      <div id="canvasScroll">
+        <div id="stage">
+          <div id="labelCanvas"></div>
+        </div>
+      </div>
+    </section>
+
+    <div id="excelDrawer" hidden>
+      <div class="drawer-head">
+        <b>📊 批量数据（Excel / CSV）</b>
+        <span class="hint">第一行是列名；元素内容写 {列名} 绑定，可加「数量」列控制每行份数（填 0 则跳过）。支持直接拖入文件。</span>
+        <button id="btnCloseExcel">✕ 关闭</button>
+      </div>
+      <div class="drawer-body">
+        <div class="drawer-left">
+          <div class="btn-row">
+            <button id="btnOpenData">打开 Excel/CSV 文件</button>
+            <button id="btnSampleData">填入示例</button>
+            <button id="btnParseData" class="primary">解析粘贴内容</button>
+          </div>
+          <div id="dataFieldsBar" hidden></div>
+          <textarea id="dataText" placeholder="从 Excel 复制多行粘贴到这里（第一行列名），或点上方打开文件。&#10;FNSKU&#9;产品名&#9;数量&#10;X000EXAMPLE&#9;New - Example Corner Plant Stand 27&quot; Tall, Black Metal&#9;10"></textarea>
+        </div>
+        <div class="drawer-right">
+          <div id="dataInfo" class="hint">尚未载入数据。载入后画布按当前行预览，打印时逐行批量打印。</div>
+          <div class="btn-row">
+            <button id="btnPrevRow">◀ 上一行</button>
+            <span id="rowLabel">-</span>
+            <button id="btnNextRow">下一行 ▶</button>
+            <button id="btnToggleAllRows" title="全选或取消全选行">全选/反选</button>
+            <button id="btnPrintBatch" class="primary">批量直接打印</button>
+            <button id="btnPrintBatchDialog">排版预览/PDF</button>
+            <button id="btnClearData">清除</button>
+          </div>
+          <div id="dataTableWrap"></div>
+        </div>
       </div>
     </div>
+
     <div id="statusBar"><span id="statusText">就绪</span><span id="posText"></span></div>
-  </section>
+  </div>
 
   <aside id="rightPanel">
     <div class="panel">
@@ -74,10 +119,13 @@
       </div>
       <p class="hint" id="printerHint">默认选斑马 GK888t；点「直接打印」不弹对话框，纸张按标签总宽高自动设置。</p>
     </div>
+
     <div class="panel">
       <h3>标签尺寸</h3>
-      <label>宽度 <input id="labelW" type="number" step="0.5" min="10" max="200"> mm</label>
-      <label>高度 <input id="labelH" type="number" step="0.5" min="10" max="200"> mm</label>
+      <div class="prop-grid">
+        <label>宽 <input id="labelW" type="number" step="0.5" min="10" max="200"> mm</label>
+        <label>高 <input id="labelH" type="number" step="0.5" min="10" max="200"> mm</label>
+      </div>
       <div class="preset-row">
         <button data-size="50x30">50×30</button>
         <button data-size="60x40">60×40</button>
@@ -93,12 +141,15 @@
       </label>
       <details id="moreSettings">
         <summary>更多设置</summary>
-        <label>列间距 <input id="colGap" type="number" step="0.5" min="0" max="20"> mm</label>
-        <label>行间距 <input id="rowGap" type="number" step="0.5" min="0" max="20"> mm</label>
-        <label>左右偏移 <input id="offsetX" type="number" step="0.5" min="-10" max="10"> mm</label>
-        <label>上下偏移 <input id="offsetY" type="number" step="0.5" min="-10" max="10"> mm</label>
-        <label>打印份数 <input id="copies" type="number" step="1" min="1" max="999"> 份</label>
-        <p class="hint">直接打印时纸张按总宽（单张宽×排数+间距）×行高自动设置、边距无、100% 缩放。打偏了调左右/上下偏移；直打不行再用「预览/对话框」备用。</p>
+        <div class="prop-grid">
+          <label>列距 <input id="colGap" type="number" step="0.5" min="0" max="20"> mm</label>
+          <label>行距 <input id="rowGap" type="number" step="0.5" min="0" max="20"> mm</label>
+          <label>左偏 <input id="offsetX" type="number" step="0.5" min="-15" max="15"> mm</label>
+          <label>上偏 <input id="offsetY" type="number" step="0.5" min="-15" max="15"> mm</label>
+        </div>
+        <label>单张打印份数 <input id="copies" type="number" step="1" min="1" max="999"> 份</label>
+        <label class="check"><input id="printColor" type="checkbox"> 彩色输出（热敏黑白不勾选）</label>
+        <p class="hint">直接打印时纸张按总宽（单张宽×排数+间距）×行高自动设置、边距无、100% 缩放。打偏了调左偏/上偏。</p>
       </details>
     </div>
 
@@ -107,18 +158,27 @@
       <div id="noSelection" class="hint">未选中元素。点击画布上的元素编辑。</div>
       <div id="propBody" hidden>
         <div class="prop-grid">
-          <label>宽度 <input id="elW" type="number" step="0.1"> mm</label>
-          <label>高度 <input id="elH" type="number" step="0.1"> mm</label>
-          <label>X 轴 <input id="elX" type="number" step="0.1"> mm</label>
-          <label>Y 轴 <input id="elY" type="number" step="0.1"> mm</label>
+          <label>宽 <input id="elW" type="number" step="0.1" min="1"> mm</label>
+          <label>高 <input id="elH" type="number" step="0.1" min="0.5"> mm</label>
+          <label>X <input id="elX" type="number" step="0.1"> mm</label>
+          <label>Y <input id="elY" type="number" step="0.1"> mm</label>
         </div>
-        <label class="block">内容（可用 {列名} 绑定批量数据）
+        <div class="btn-row compact-row" id="alignTools">
+          <button id="btnAlignCX" title="相对标签水平居中">居中X</button>
+          <button id="btnAlignCY" title="相对标签垂直居中">居中Y</button>
+          <button id="btnFitW" title="左右留 1mm 铺满宽度">铺满宽</button>
+          <button id="btnRotate90" title="顺时针旋转 90 度">↻ 90°</button>
+        </div>
+        <label class="block" id="textPropWrap">内容（可用 {列名} 绑定批量数据）
           <textarea id="elText" rows="3"></textarea>
         </label>
         <div class="prop-grid" id="fontProps">
           <label>字号 <input id="elFont" type="number" step="0.5" min="4" max="72"> pt</label>
           <label>对齐
             <select id="elAlign"><option value="left">左</option><option value="center">中</option><option value="right">右</option></select>
+          </label>
+          <label id="valignWrap">纵对齐
+            <select id="elVAlign"><option value="middle">中</option><option value="top">上</option><option value="bottom">下</option></select>
           </label>
           <label>字体
             <select id="elFontFamily">
@@ -129,13 +189,50 @@
             </select>
           </label>
           <label class="check"><input id="elBold" type="checkbox"> 加粗</label>
-          <label class="check" id="autoFitWrap"><input id="elAutoFit" type="checkbox"> 自动缩字适应宽度（一行）</label>
-          <label class="check" id="showTextWrap"><input id="elShowText" type="checkbox"> 条码下方显示文字</label>
+          <label class="check" id="invertWrap"><input id="elInvert" type="checkbox"> 反白（黑底白字）</label>
+          <label class="check span-2" id="autoFitWrap"><input id="elAutoFit" type="checkbox"> 自动缩字适应宽度（一行）</label>
+          <label id="barcodeTypeWrap" class="span-2">条码制式
+            <select id="elBarcodeType">
+              <option value="code128">Code 128（自动优化）</option>
+              <option value="code39">Code 39</option>
+              <option value="ean13">EAN-13（12/13位数字）</option>
+            </select>
+          </label>
+          <label class="check span-2" id="showTextWrap"><input id="elShowText" type="checkbox"> 条码下方显示文字</label>
+        </div>
+        <div class="prop-grid" id="qrProps" hidden>
+          <label class="span-2">二维码容错
+            <select id="elQrEcc">
+              <option value="L">L (7%)</option>
+              <option value="M">M (15% 默认)</option>
+              <option value="Q">Q (25%)</option>
+              <option value="H">H (30%)</option>
+            </select>
+          </label>
+        </div>
+        <div class="prop-grid" id="shapeProps" hidden>
+          <label id="shapeTypeWrap">图形
+            <select id="elShape">
+              <option value="rect">矩形</option>
+              <option value="round">圆角矩形</option>
+              <option value="ellipse">椭圆/圆</option>
+              <option value="line">横线</option>
+              <option value="vline">竖线</option>
+            </select>
+          </label>
+          <label>线宽 <input id="elStrokeW" type="number" step="0.1" min="0.1" max="5"> mm</label>
+          <label id="shapeFillWrap" class="span-2">填充
+            <select id="elFill">
+              <option value="none">无填充（空心）</option>
+              <option value="solid">实心黑色</option>
+            </select>
+          </label>
         </div>
         <div class="btn-row">
-          <button id="btnBringFront">置于顶层</button>
-          <button id="btnSendBack">置于底层</button>
-          <button id="btnDupEl">复制一份</button>
+          <button id="btnBringFront">置顶</button>
+          <button id="btnSendBack">置底</button>
+          <button id="btnDupEl">复制</button>
+          <button id="btnToggleLock">锁定</button>
         </div>
       </div>
     </div>
@@ -147,32 +244,28 @@
   </aside>
 </div>
 
-<div id="excelDrawer" hidden>
-  <div class="drawer-head">
-    <b>📊 批量数据（Excel / CSV）</b>
-    <span class="hint">第一行是列名；元素内容里写 {列名} 绑定，如条码内容 {FNSKU}、文本 {产品名}。可加「数量」列控制每行份数。</span>
-    <button id="btnCloseExcel">✕ 关闭</button>
-  </div>
-  <div class="drawer-body">
-    <div class="drawer-left">
-      <div class="btn-row">
-        <button id="btnOpenData">打开 Excel/CSV 文件</button>
-        <button id="btnSampleData">填入示例</button>
-        <button id="btnParseData" class="primary">解析粘贴内容</button>
-      </div>
-      <textarea id="dataText" placeholder="从 Excel 复制多行粘贴到这里（第一行列名），或点上方打开文件。&#10;FNSKU&#9;产品名&#9;数量&#10;X000EXAMPLE&#9;New - Aobrodzo Corner Plant Stand 27&quot; Tall, Black Metal&#9;10"></textarea>
+<!-- 打印排版预览弹窗 -->
+<div id="previewModal" class="modal-backdrop" hidden>
+  <div class="modal-dialog">
+    <div class="modal-head">
+      <b>👁️ 打印排版预览</b>
+      <span id="previewSummary" class="hint"></span>
+      <button id="btnClosePreview">✕ 关闭</button>
     </div>
-    <div class="drawer-right">
-      <div id="dataInfo" class="hint">尚未载入数据。载入后画布按当前行预览，打印时逐行批量打印。</div>
-      <div class="btn-row">
-        <button id="btnPrevRow">◀ 上一行</button>
-        <span id="rowLabel">-</span>
-        <button id="btnNextRow">下一行 ▶</button>
-        <button id="btnPrintBatch" class="primary">批量直接打印全部</button>
-        <button id="btnPrintBatchDialog">预览/对话框</button>
-        <button id="btnClearData">清除数据</button>
-      </div>
-      <div id="dataTableWrap"></div>
+    <div class="preview-toolbar">
+      <button id="btnPreviewPrev">◀ 上一页</button>
+      <span id="previewPageLabel">第 1 / 1 页</span>
+      <button id="btnPreviewNext">下一页 ▶</button>
+      <span class="hint" id="previewHint">虚线框表示单张标签边界（含左右/上下偏移效果）</span>
+    </div>
+    <div id="previewViewport">
+      <div id="previewSheet"></div>
+    </div>
+    <div class="modal-foot">
+      <button id="btnPreviewPrint" class="primary">🖨️ 立即直接打印</button>
+      <button id="btnPreviewSystem">🪟 系统打印对话框</button>
+      <button id="btnPreviewPDF">📄 导出 PDF</button>
+      <button id="btnPreviewCancel">关闭</button>
     </div>
   </div>
 </div>
@@ -184,6 +277,7 @@
 <script src="vendor/qrcode.js"></script>
 <script src="vendor/qrcode_UTF8.js"></script>
 <script src="vendor/xlsx.full.min.js"></script>
+<script src="core.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
