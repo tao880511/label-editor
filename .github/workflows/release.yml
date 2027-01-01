@@ -35,7 +35,7 @@ jobs:
         run: npm test
 
       - name: Build Windows packages
-        run: npx electron-builder --win nsis portable dir --x64
+        run: npx electron-builder --win nsis portable dir --x64 --publish never
 
       - name: Prepare portable zip
         shell: pwsh
