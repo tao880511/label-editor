@@ -196,11 +196,13 @@
     return barcodeRenderInfo(text, barcodeType).svg;
   }
 
-  function qrSVG(text, ecc) {
+  function qrRenderInfo(text, ecc) {
+    var raw = String(text == null ? "" : text);
+    if (!raw.trim()) return { svg: null, error: "二维码内容为空" };
     try {
       var level = (ecc === "L" || ecc === "M" || ecc === "Q" || ecc === "H") ? ecc : "M";
       var qr = qrcodeLib(0, level);
-      qr.addData(text || " ", "Byte");
+      qr.addData(raw, "Byte");
       qr.make();
       var n = qr.getModuleCount(), rects = "";
       for (var r = 0; r < n; r++) {
@@ -208,11 +210,20 @@
           if (qr.isDark(r, c)) rects += '<rect x="' + c + '" y="' + r + '" width="1" height="1"/>';
         }
       }
-      return '<svg viewBox="-4 -4 ' + (n + 8) + " " + (n + 8) + '" preserveAspectRatio="xMidYMid meet" shape-rendering="crispEdges">' +
-        '<rect x="-4" y="-4" width="' + (n + 8) + '" height="' + (n + 8) + '" fill="#fff"/><g fill="#000">' + rects + "</g></svg>";
+      return {
+        svg: '<svg viewBox="-4 -4 ' + (n + 8) + " " + (n + 8) + '" preserveAspectRatio="xMidYMid meet" shape-rendering="crispEdges">' +
+          '<rect x="-4" y="-4" width="' + (n + 8) + '" height="' + (n + 8) + '" fill="#fff"/><g fill="#000">' + rects + "</g></svg>",
+        error: null
+      };
     } catch (e) {
-      return '<div style="color:#c00;font-size:11px">二维码内容太长</div>';
+      return { svg: null, error: "二维码内容太长（超出当前容错级别容量）" };
     }
+  }
+
+  function qrSVG(text, ecc) {
+    var info = qrRenderInfo(text, ecc);
+    if (info.svg) return info.svg;
+    return '<div style="color:#c00;font-size:11px;padding:2px">' + esc(info.error) + "</div>";
   }
 
   /* ================= 基础工具 ================= */
@@ -263,6 +274,7 @@
   function extractPlaceholders(elements) {
     var seen = {}, list = [];
     (elements || []).forEach(function (el) {
+      if (!el || el.type === "image" || el.type === "shape") return;
       var str = String(el.text || "");
       var re = /\{([^{}]+)\}/g, m;
       while ((m = re.exec(str)) !== null) {
@@ -316,25 +328,57 @@
     return inspectQty(row).qty;
   }
 
-  function validateBarcodesForRows(elements, rowEntries) {
-    var barcodeEls = (elements || []).filter(function (el) { return el && el.type === "barcode"; });
+  function validatePrintElements(elements, rowEntries, dataCols) {
     var errors = [];
-    if (!barcodeEls.length) return { ok: true, errors: errors };
+    if (Array.isArray(dataCols) && dataCols.length > 0) {
+      var unbound = findUnboundPlaceholders(elements, dataCols);
+      unbound.forEach(function (name) {
+        errors.push({
+          kind: "placeholder",
+          rowNum: null,
+          text: "{" + name + "}",
+          error: "未匹配到数据列，请核对列名或修改对应元素内容"
+        });
+      });
+    }
+
+    var checkEls = (elements || []).filter(function (el) {
+      return el && (el.type === "barcode" || el.type === "qrcode");
+    });
+    if (!checkEls.length) return { ok: errors.length === 0, errors: errors };
+
     (rowEntries || [{ rowNum: null, row: null }]).forEach(function (entry) {
-      barcodeEls.forEach(function (el) {
+      checkEls.forEach(function (el) {
         var val = bindText(el.text, entry.row);
-        var info = barcodeRenderInfo(val, el.barcodeType);
-        if (!info.svg) {
-          errors.push({
-            rowNum: entry.rowNum,
-            text: val,
-            barcodeType: el.barcodeType || "code128",
-            error: info.error
-          });
+        if (el.type === "barcode") {
+          var info = barcodeRenderInfo(val, el.barcodeType);
+          if (!info.svg) {
+            errors.push({
+              kind: "barcode",
+              rowNum: entry.rowNum,
+              text: val,
+              barcodeType: el.barcodeType || "code128",
+              error: info.error
+            });
+          }
+        } else if (el.type === "qrcode") {
+          var qInfo = qrRenderInfo(val, el.qrEcc);
+          if (!qInfo.svg) {
+            errors.push({
+              kind: "qrcode",
+              rowNum: entry.rowNum,
+              text: val,
+              error: qInfo.error
+            });
+          }
         }
       });
     });
     return { ok: errors.length === 0, errors: errors };
+  }
+
+  function validateBarcodesForRows(elements, rowEntries) {
+    return validatePrintElements(elements, rowEntries, null);
   }
 
   var VALID_EL_TYPES = { text: 1, barcode: 1, qrcode: 1, image: 1, shape: 1, table: 1 };
@@ -599,6 +643,7 @@
     encodeEAN13Bits: encodeEAN13Bits,
     barcodeRenderInfo: barcodeRenderInfo,
     barcodeSVG: barcodeSVG,
+    qrRenderInfo: qrRenderInfo,
     qrSVG: qrSVG,
     esc: esc,
     clamp: clamp,
@@ -610,6 +655,7 @@
     findUnboundPlaceholders: findUnboundPlaceholders,
     inspectQty: inspectQty,
     qtyOf: qtyOf,
+    validatePrintElements: validatePrintElements,
     validateBarcodesForRows: validateBarcodesForRows,
     validateAndNormalizeTemplate: validateAndNormalizeTemplate,
     totalWidth: totalWidth,

@@ -1429,24 +1429,28 @@
       for (var j = 0; j < copies; j++) labels.push(null);
     }
 
-    var barcodeCheck = C.validateBarcodesForRows(doc.elements, rowEntries);
+    var validation = C.validatePrintElements(doc.elements, rowEntries, dataRows.length ? dataCols : null);
     var pages = [];
     for (var r = 0; r < labels.length; r += cols) {
       pages.push(labels.slice(r, r + cols));
     }
     var totalW = totalWidth();
     var rowH = r2(L.h + L.rowGap);
-    return { batch: !!batch, labels: labels, pages: pages, totalW: totalW, rowH: rowH, barcodeCheck: barcodeCheck };
+    return { batch: !!batch, labels: labels, pages: pages, totalW: totalW, rowH: rowH, validation: validation };
   }
 
-  function formatBarcodeBlockMsg(check) {
-    var lines = check.errors.slice(0, 3).map(function (err) {
+  function formatPrintBlockMsg(check) {
+    var lines = check.errors.slice(0, 4).map(function (err) {
+      if (err.kind === "placeholder") {
+        return "占位符 " + err.text + "：" + err.error;
+      }
       var prefix = err.rowNum != null ? ("第 " + err.rowNum + " 行 ") : "";
+      var kindName = err.kind === "qrcode" ? "二维码" : "条码";
       var content = err.text ? ("「" + err.text.slice(0, 30) + "」") : "（空）";
-      return prefix + "条码" + content + "：" + err.error;
+      return prefix + kindName + content + "：" + err.error;
     });
-    if (check.errors.length > 3) lines.push("……另有 " + (check.errors.length - 3) + " 处错误");
-    return "发现条码内容无效，已拦截打印，请修正后再试：\n" + lines.join("\n");
+    if (check.errors.length > 4) lines.push("……另有 " + (check.errors.length - 4) + " 处错误");
+    return "打印前校验未通过，已拦截打印，请修正后再试：\n" + lines.join("\n");
   }
 
   function populatePrintDOM(job) {
@@ -1485,9 +1489,9 @@
     var job = buildPrintJob(batch);
     if (!job) return null;
 
-    if (!job.barcodeCheck.ok) {
-      var blockMsg = formatBarcodeBlockMsg(job.barcodeCheck);
-      status("已拦截打印：存在无效条码内容");
+    if (!job.validation.ok) {
+      var blockMsg = formatPrintBlockMsg(job.validation);
+      status("已拦截打印：存在无效条码/二维码或未匹配占位符");
       alert(blockMsg);
       return { success: false, blocked: true, failureReason: blockMsg };
     }
@@ -1609,14 +1613,14 @@
     previewState = { job: job, pageIdx: 0 };
     var L = doc.label;
     var baseSummary = "纸张 " + job.totalW + "×" + job.rowH + "mm（" + L.cols + "排）· 共 " + job.pages.length + " 页 / " + job.labels.length + " 张 · 偏移 X " + L.offsetX + " / Y " + L.offsetY + "mm";
-    if (!job.barcodeCheck.ok) {
-      $("previewSummary").innerHTML = esc(baseSummary) + ' <span class="error-text">⚠ 有 ' + job.barcodeCheck.errors.length + " 处条码无效，打印已禁用</span>";
+    if (!job.validation.ok) {
+      $("previewSummary").innerHTML = esc(baseSummary) + ' <span class="error-text">⚠ 有 ' + job.validation.errors.length + " 处校验错误（条码/二维码/占位符），打印已禁用</span>";
     } else {
       $("previewSummary").textContent = baseSummary;
     }
-    $("btnPreviewPrint").disabled = !job.barcodeCheck.ok;
-    $("btnPreviewSystem").disabled = !job.barcodeCheck.ok;
-    $("btnPreviewPDF").disabled = !job.barcodeCheck.ok;
+    $("btnPreviewPrint").disabled = !job.validation.ok;
+    $("btnPreviewSystem").disabled = !job.validation.ok;
+    $("btnPreviewPDF").disabled = !job.validation.ok;
     $("previewModal").hidden = false;
     setTimeout(renderPreviewPage, 10);
   }
