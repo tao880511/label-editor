@@ -102,21 +102,14 @@
   var dataRows = [], dataCols = [], rowChecked = [], currentRow = 0;
 
   function normalizeDoc(d) {
-    d.label = Object.assign({ w: 50, h: 30, cols: 1, colGap: 2, rowGap: 2, offsetX: 0, offsetY: 0, copies: 1, color: false }, d.label || {});
-    d.elements = (d.elements || []).map(function (e) {
-      var defStroke = e.type === "table" ? 0.3 : 0.4;
-      return Object.assign({
-        fontSize: 12, fontFamily: "sans", autoFit: false, bold: false, invert: false,
-        align: "center", valign: "middle", showText: true, barcodeType: "code128",
-        qrEcc: "M", src: "", shape: "rect", strokeWidth: defStroke, fill: "none",
-        rotate: 0, locked: false
-      }, e);
-    });
-    uid = d.elements.reduce(function (m, e) {
+    var res = C.validateAndNormalizeTemplate(d);
+    if (res.error) throw new Error(res.error);
+    var norm = res.doc;
+    uid = norm.elements.reduce(function (m, e) {
       var n = parseInt(String(e.id || "").slice(2), 10);
       return Math.max(m, isFinite(n) ? n + 1 : 1);
     }, 1);
-    return d;
+    return norm;
   }
 
   function selected() { return doc.elements.find(function (e) { return e.id === selectedId; }) || null; }
@@ -998,7 +991,8 @@
 
   function loadTemplateContent(content) {
     var parsed = JSON.parse(content);
-    if (!parsed.label || !Array.isArray(parsed.elements)) throw new Error("格式不对");
+    var validated = C.validateAndNormalizeTemplate(parsed);
+    if (validated.error) throw new Error(validated.error);
     pushHistory();
     doc = normalizeDoc(parsed);
     selectedId = null;
@@ -1030,10 +1024,15 @@
     }
     try {
       loadTemplateContent(content);
-    } catch (e) { alert("打开失败：不是有效的标签模板 JSON"); }
+    } catch (e) {
+      var reason = e instanceof SyntaxError ? "JSON 语法格式错误" : (e && e.message ? e.message : "不是有效的标签模板 JSON");
+      alert("打开模板失败：" + reason);
+    }
   };
 
   /* ================= 批量数据（Excel / CSV / GBK / 粘贴） ================= */
+  var currentWorkbook = null;
+
   function setData(cols, rows, sourceName) {
     dataCols = cols;
     dataRows = rows;
@@ -1044,7 +1043,7 @@
     renderDataTable();
     render();
     refreshDataInfo(sourceName);
-    status("批量数据已载入 " + rows.length + " 行");
+    status("批量数据已载入 " + rows.length + " 行（" + refreshDataInfo._src + "）");
   }
 
   function refreshDataInfo(sourceName) {
@@ -1053,14 +1052,28 @@
       $("dataInfo").innerHTML = "尚未载入数据。载入后画布按当前行预览，打印时逐行批量打印。";
       return;
     }
-    var checkedCount = 0, totalLabels = 0;
+    var checkedCount = 0, totalLabels = 0, badQtyRows = [], cappedQtyRows = [];
     dataRows.forEach(function (r, i) {
-      if (rowChecked[i]) { checkedCount++; totalLabels += qtyOf(r); }
+      if (!rowChecked[i]) return;
+      checkedCount++;
+      var qInfo = C.inspectQty(r);
+      totalLabels += qInfo.qty;
+      if (qInfo.invalid) badQtyRows.push(i + 1);
+      if (qInfo.capped) cappedQtyRows.push(i + 1);
     });
     var unbound = C.findUnboundPlaceholders(doc.elements, dataCols);
     var msg = esc(prefix) + "：共 " + dataRows.length + " 行（已选 " + checkedCount + " 行，共 " + totalLabels + " 张）。";
+    if (totalLabels > C.MAX_BATCH_LABELS) {
+      msg += ' <span class="error-text">⚠ 超出单次上限 ' + C.MAX_BATCH_LABELS + " 张，请减少勾选行后分批打印</span>";
+    }
     if (unbound.length) {
       msg += ' <span class="warn-text">⚠ 模板占位符 {' + unbound.map(esc).join("}、{") + "} 未匹配到列名</span>";
+    }
+    if (badQtyRows.length) {
+      msg += ' <span class="warn-text">⚠ 第 ' + badQtyRows.slice(0, 3).join("/") + " 行数量异常</span>";
+    }
+    if (cappedQtyRows.length) {
+      msg += ' <span class="warn-text">⚠ 第 ' + cappedQtyRows.slice(0, 3).join("/") + " 行数量超过单行上限 " + C.MAX_ROW_QTY + "</span>";
     }
     $("dataInfo").innerHTML = msg;
   }
@@ -1158,6 +1171,9 @@
   };
   $("btnClearData").onclick = function () {
     dataRows = []; dataCols = []; rowChecked = []; currentRow = 0;
+    currentWorkbook = null;
+    $("sheetSwitchWrap").hidden = true;
+    $("sheetSelect").innerHTML = "";
     refreshDataInfo._src = "";
     renderFieldsBar();
     $("dataInfo").textContent = "尚未载入数据。载入后画布按当前行预览，打印时逐行批量打印。";
@@ -1166,6 +1182,9 @@
     status("批量数据已清除");
   };
   $("btnSampleData").onclick = function () {
+    currentWorkbook = null;
+    $("sheetSwitchWrap").hidden = true;
+    $("sheetSelect").innerHTML = "";
     $("dataText").value = "FNSKU\t产品名\t数量\n" +
       'X000EXAMPLE\tNew - Example Corner Plant Stand 27" Tall, Black Metal\t10\n' +
       "X005ABC123\tNew - Example Flag Pole Bracket, Black\t5";
@@ -1173,32 +1192,22 @@
   };
 
   function parsePasted() {
+    currentWorkbook = null;
+    $("sheetSwitchWrap").hidden = true;
+    $("sheetSelect").innerHTML = "";
     var res = C.parsePastedData($("dataText").value);
     if (res.error) return alert(res.error);
     setData(res.cols, res.rows, "粘贴数据");
   }
   $("btnParseData").onclick = parsePasted;
 
-  function loadDataBuffer(buf, name) {
-    var ext = (name.split(".").pop() || "").toLowerCase();
-    if (ext === "csv" || ext === "txt") {
-      var decoded = C.decodeTextBuffer(buf);
-      var parsed = C.parsePastedData(decoded);
-      if (parsed.error) return alert(parsed.error);
-      $("dataText").value = decoded;
-      setData(parsed.cols, parsed.rows, name);
-      return;
-    }
-    var wb = XLSX.read(buf, { type: "array", raw: false });
-    var sheetName = wb.SheetNames.find(function (sn) {
-      var ws0 = wb.Sheets[sn];
-      var a = XLSX.utils.sheet_to_json(ws0, { header: 1, defval: "" });
-      return a.some(function (r) { return r.some(function (c) { return String(c).trim(); }); });
-    }) || wb.SheetNames[0];
+  function loadSheetFromWorkbook(sheetName) {
+    if (!currentWorkbook) return;
+    var wb = currentWorkbook.wb;
     var ws = wb.Sheets[sheetName];
     var aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
     aoa = aoa.filter(function (r) { return r.some(function (c) { return String(c).trim(); }); });
-    if (aoa.length < 2) return alert("文件里没有数据行（第一行列名，下面是数据）");
+    if (aoa.length < 2) return alert("工作表「" + sheetName + "」没有数据行（第一行列名，下面是数据）");
     var rawCols = aoa[0].map(function (c) { return String(c).trim(); });
     var cols = [], used = {};
     rawCols.forEach(function (c, idx) {
@@ -1212,7 +1221,51 @@
       cols.forEach(function (c, i) { row[c] = r[i] != null ? String(r[i]).trim() : ""; });
       return row;
     });
-    setData(cols, rows, name);
+    currentWorkbook.activeSheet = sheetName;
+    var label = wb.SheetNames.length > 1
+      ? (currentWorkbook.name + " [工作表: " + sheetName + " / 共" + wb.SheetNames.length + "个]")
+      : currentWorkbook.name;
+    setData(cols, rows, label);
+  }
+
+  $("sheetSelect").addEventListener("change", function () {
+    if (!currentWorkbook || !this.value) return;
+    loadSheetFromWorkbook(this.value);
+  });
+
+  function loadDataBuffer(buf, name) {
+    var ext = (name.split(".").pop() || "").toLowerCase();
+    if (ext === "csv" || ext === "txt") {
+      currentWorkbook = null;
+      $("sheetSwitchWrap").hidden = true;
+      $("sheetSelect").innerHTML = "";
+      var decoded = C.decodeTextBuffer(buf);
+      var parsed = C.parsePastedData(decoded);
+      if (parsed.error) return alert(parsed.error);
+      $("dataText").value = decoded;
+      setData(parsed.cols, parsed.rows, name);
+      return;
+    }
+    var wb = XLSX.read(buf, { type: "array", raw: false });
+    if (!wb.SheetNames || !wb.SheetNames.length) return alert("Excel 文件中没有工作表");
+    var firstNonEmpty = wb.SheetNames.find(function (sn) {
+      var ws0 = wb.Sheets[sn];
+      var a = XLSX.utils.sheet_to_json(ws0, { header: 1, defval: "" });
+      return a.some(function (r) { return r.some(function (c) { return String(c).trim(); }); });
+    }) || wb.SheetNames[0];
+
+    currentWorkbook = { wb: wb, name: name, activeSheet: firstNonEmpty };
+    var sel = $("sheetSelect");
+    sel.innerHTML = "";
+    wb.SheetNames.forEach(function (sn) {
+      var opt = document.createElement("option");
+      opt.value = sn;
+      opt.textContent = sn;
+      sel.appendChild(opt);
+    });
+    sel.value = firstNonEmpty;
+    $("sheetSwitchWrap").hidden = wb.SheetNames.length <= 1;
+    loadSheetFromWorkbook(firstNonEmpty);
   }
 
   $("btnOpenData").onclick = async function () {
@@ -1256,7 +1309,10 @@
     var ext = name.split(".").pop().toLowerCase();
     if (ext === "json") {
       file.text().then(function (txt) {
-        try { loadTemplateContent(txt); } catch (_e) { alert("无效的标签模板 JSON"); }
+        try { loadTemplateContent(txt); } catch (e) {
+          var reason = e instanceof SyntaxError ? "JSON 语法格式错误" : (e && e.message ? e.message : "无效的标签模板 JSON");
+          alert("打开模板失败：" + reason);
+        }
       });
     } else if (["xlsx", "xls", "csv", "txt"].indexOf(ext) >= 0) {
       file.arrayBuffer().then(function (ab) {
@@ -1339,29 +1395,58 @@
     return '<div class="print-label" style="width:' + (L.w * k) + unit + ";height:" + (L.h * k) + unit + '">' + inner + "</div>";
   }
 
+  var isPrinting = false;
+
   function buildPrintJob(batch) {
     var L = doc.label;
+    var cols = Math.max(1, parseInt(L.cols, 10) || 1);
+    var copies = clamp(parseInt(L.copies, 10) || 1, 1, 999);
     var labels = [];
+    var rowEntries = [];
     if (batch) {
       if (!dataRows.length) { alert("请先载入批量数据"); return null; }
-      dataRows.forEach(function (row, idx) {
-        if (!rowChecked[idx]) return;
+      var totalCount = 0;
+      for (var idx = 0; idx < dataRows.length; idx++) {
+        if (!rowChecked[idx]) continue;
+        var row = dataRows[idx];
         var q = qtyOf(row);
+        if (q <= 0) continue;
+        totalCount += q;
+        if (totalCount > C.MAX_BATCH_LABELS) {
+          alert("单次批量打印上限为 " + C.MAX_BATCH_LABELS + " 张（当前勾选已超过上限），请取消勾选部分行后分批打印。");
+          return null;
+        }
+        rowEntries.push({ rowNum: idx + 1, row: row });
         for (var i = 0; i < q; i++) labels.push(row);
-      });
+      }
       if (!labels.length) { alert("没有可打印的标签（请检查已勾选行或「数量」列是否均为 0）"); return null; }
     } else if (dataRows.length) {
-      for (var i = 0; i < L.copies; i++) labels.push(currentRowObj());
+      var cur = currentRowObj();
+      rowEntries.push({ rowNum: currentRow + 1, row: cur });
+      for (var k = 0; k < copies; k++) labels.push(cur);
     } else {
-      for (var j = 0; j < L.copies; j++) labels.push(null);
+      rowEntries.push({ rowNum: null, row: null });
+      for (var j = 0; j < copies; j++) labels.push(null);
     }
+
+    var barcodeCheck = C.validateBarcodesForRows(doc.elements, rowEntries);
     var pages = [];
-    for (var r = 0; r < labels.length; r += L.cols) {
-      pages.push(labels.slice(r, r + L.cols));
+    for (var r = 0; r < labels.length; r += cols) {
+      pages.push(labels.slice(r, r + cols));
     }
     var totalW = totalWidth();
     var rowH = r2(L.h + L.rowGap);
-    return { batch: !!batch, labels: labels, pages: pages, totalW: totalW, rowH: rowH };
+    return { batch: !!batch, labels: labels, pages: pages, totalW: totalW, rowH: rowH, barcodeCheck: barcodeCheck };
+  }
+
+  function formatBarcodeBlockMsg(check) {
+    var lines = check.errors.slice(0, 3).map(function (err) {
+      var prefix = err.rowNum != null ? ("第 " + err.rowNum + " 行 ") : "";
+      var content = err.text ? ("「" + err.text.slice(0, 30) + "」") : "（空）";
+      return prefix + "条码" + content + "：" + err.error;
+    });
+    if (check.errors.length > 3) lines.push("……另有 " + (check.errors.length - 3) + " 处错误");
+    return "发现条码内容无效，已拦截打印，请修正后再试：\n" + lines.join("\n");
   }
 
   function populatePrintDOM(job) {
@@ -1386,12 +1471,34 @@
     $("printRoot").innerHTML = "";
   }
 
-  window.addEventListener("afterprint", clearPrintDOM);
+  window.addEventListener("afterprint", function () {
+    clearPrintDOM();
+    isPrinting = false;
+  });
 
   /* 暴露 printLabels 供快捷调用与自动化验证 */
   async function printLabels(batch, mode) {
+    if (isPrinting) {
+      status("正在打印中，请等待当前打印任务完成");
+      return null;
+    }
     var job = buildPrintJob(batch);
     if (!job) return null;
+
+    if (!job.barcodeCheck.ok) {
+      var blockMsg = formatBarcodeBlockMsg(job.barcodeCheck);
+      status("已拦截打印：存在无效条码内容");
+      alert(blockMsg);
+      return { success: false, blocked: true, failureReason: blockMsg };
+    }
+
+    if (job.labels.length > C.CONFIRM_BATCH_LABELS) {
+      if (!confirm("本次共将输出 " + job.labels.length + " 张标签（" + job.pages.length + " 页），确认继续吗？")) {
+        status("已取消大批量打印");
+        return null;
+      }
+    }
+
     populatePrintDOM(job);
 
     var isElectron = !!(window.labelApp && window.labelApp.isElectron && window.labelApp.printSilent);
@@ -1404,6 +1511,7 @@
     };
 
     if (mode !== "dialog" && mode !== "pdf" && isElectron && deviceName) {
+      isPrinting = true;
       status("正在直接打印 " + job.labels.length + " 张（" + job.pages.length + " 页）到 " + deviceName + "（纸 " + job.totalW + "×" + job.rowH + "mm）…");
       try {
         var r = await window.labelApp.printSilent(opts);
@@ -1412,11 +1520,13 @@
         return r;
       } finally {
         clearPrintDOM();
+        isPrinting = false;
       }
     }
 
     if (mode === "pdf") {
       if (isElectron && window.labelApp.exportPDF) {
+        isPrinting = true;
         status("正在导出 PDF（" + job.pages.length + " 页，" + job.totalW + "×" + job.rowH + "mm）…");
         try {
           var rp = await window.labelApp.exportPDF({
@@ -1429,6 +1539,7 @@
           return rp;
         } finally {
           clearPrintDOM();
+          isPrinting = false;
         }
       } else {
         alert("浏览器版请点击「系统打印对话框」，并在目标打印机中选择「另存为 PDF」。");
@@ -1443,15 +1554,21 @@
       status("打印 " + job.labels.length + " 张（" + job.pages.length + " 页），纸宽 " + job.totalW + "mm × 高 " + job.rowH + "mm");
     }
     if (isElectron) {
+      isPrinting = true;
       try {
         var r2res = await window.labelApp.printDialog(opts);
         if (r2res.success) status("已通过系统对话框发送打印（纸 " + job.totalW + "×" + job.rowH + "mm）");
+        else status("已取消系统打印或打印未完成" + (r2res.failureReason ? "：" + r2res.failureReason : ""));
         return r2res;
       } finally {
         clearPrintDOM();
+        isPrinting = false;
       }
     }
-    setTimeout(function () { window.print(); }, 60);
+    isPrinting = true;
+    setTimeout(function () {
+      try { window.print(); } finally { isPrinting = false; }
+    }, 60);
     return { success: true };
   }
 
@@ -1491,7 +1608,15 @@
     if (!job) return;
     previewState = { job: job, pageIdx: 0 };
     var L = doc.label;
-    $("previewSummary").textContent = "纸张 " + job.totalW + "×" + job.rowH + "mm（" + L.cols + "排）· 共 " + job.pages.length + " 页 / " + job.labels.length + " 张 · 偏移 X " + L.offsetX + " / Y " + L.offsetY + "mm";
+    var baseSummary = "纸张 " + job.totalW + "×" + job.rowH + "mm（" + L.cols + "排）· 共 " + job.pages.length + " 页 / " + job.labels.length + " 张 · 偏移 X " + L.offsetX + " / Y " + L.offsetY + "mm";
+    if (!job.barcodeCheck.ok) {
+      $("previewSummary").innerHTML = esc(baseSummary) + ' <span class="error-text">⚠ 有 ' + job.barcodeCheck.errors.length + " 处条码无效，打印已禁用</span>";
+    } else {
+      $("previewSummary").textContent = baseSummary;
+    }
+    $("btnPreviewPrint").disabled = !job.barcodeCheck.ok;
+    $("btnPreviewSystem").disabled = !job.barcodeCheck.ok;
+    $("btnPreviewPDF").disabled = !job.barcodeCheck.ok;
     $("previewModal").hidden = false;
     setTimeout(renderPreviewPage, 10);
   }
@@ -1526,12 +1651,14 @@
       var saved = localStorage.getItem("labelEditorDoc");
       if (saved) {
         var parsed = JSON.parse(saved);
-        if (parsed.label && Array.isArray(parsed.elements) && parsed.elements.length) {
+        if (parsed && parsed.label && Array.isArray(parsed.elements) && parsed.elements.length) {
           if (isOldDefaultTemplate(parsed)) { doc = amazonTemplate(2); migrated = true; }
           else doc = normalizeDoc(parsed);
         }
       }
-    } catch (_e) {}
+    } catch (_e) {
+      doc = amazonTemplate(2);
+    }
     render();
     loadPrinters();
     setTimeout(function () { $("zoomFit").click(); }, 50);
@@ -1545,6 +1672,7 @@
     printLabels: printLabels,
     openPrintPreview: openPrintPreview,
     closePreview: closePreview,
-    setZoom: setZoom
+    setZoom: setZoom,
+    loadTemplateContent: loadTemplateContent
   };
 })();

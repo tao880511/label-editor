@@ -46,8 +46,9 @@ test("EAN-13 computes check digit and renders 95-module barcode", () => {
   assert.equal(core.encodeEAN13Bits("12345"), null);
 });
 
-test("QR SVG preserves 1:1 aspect ratio and supports UTF-8", () => {
+test("QR SVG preserves 1:1 aspect ratio, 4-module ISO quiet zone, and supports UTF-8", () => {
   const svg = core.qrSVG("https://example.com/?name=测试", "H");
+  assert.ok(svg.includes('viewBox="-4 -4 '));
   assert.ok(svg.includes('preserveAspectRatio="xMidYMid meet"'));
   assert.ok(svg.includes("<rect"));
 });
@@ -65,13 +66,56 @@ test("bindText and findUnboundPlaceholders support case-insensitive fallback", (
   assert.deepEqual(missing, ["BadCol"]);
 });
 
-test("qtyOf respects 0 to skip rows and supports common column aliases", () => {
+test("qtyOf and inspectQty handle 0, aliases, invalid values, and caps", () => {
   assert.equal(core.qtyOf({ "数量": "0" }), 0);
   assert.equal(core.qtyOf({ "数量": 0 }), 0);
   assert.equal(core.qtyOf({ "数量": "" }), 1);
   assert.equal(core.qtyOf({}), 1);
   assert.equal(core.qtyOf({ Qty: "12" }), 12);
   assert.equal(core.qtyOf({ "份数": "1500" }), 999);
+
+  assert.equal(core.inspectQty({ "数量": "abc" }).invalid, true);
+  assert.equal(core.inspectQty({ "数量": "-3" }).invalid, true);
+  assert.equal(core.inspectQty({ "数量": "2000" }).capped, true);
+});
+
+test("validateBarcodesForRows detects invalid barcodes across batch rows", () => {
+  const els = [{ type: "barcode", barcodeType: "code128", text: "{FNSKU}" }];
+  const okRes = core.validateBarcodesForRows(els, [
+    { rowNum: 1, row: { FNSKU: "X000ABC" } },
+    { rowNum: 2, row: { FNSKU: "X001DEF" } }
+  ]);
+  assert.equal(okRes.ok, true);
+
+  const badRes = core.validateBarcodesForRows(els, [
+    { rowNum: 1, row: { FNSKU: "X000ABC" } },
+    { rowNum: 2, row: { FNSKU: "中文错误" } },
+    { rowNum: 3, row: { FNSKU: "" } }
+  ]);
+  assert.equal(badRes.ok, false);
+  assert.equal(badRes.errors.length, 2);
+  assert.equal(badRes.errors[0].rowNum, 2);
+  assert.equal(badRes.errors[1].rowNum, 3);
+});
+
+test("validateAndNormalizeTemplate rejects broken templates and sanitizes valid ones", () => {
+  assert.ok(core.validateAndNormalizeTemplate(null).error);
+  assert.ok(core.validateAndNormalizeTemplate([]).error);
+  assert.ok(core.validateAndNormalizeTemplate({ label: { w: 50, h: 30, cols: 0 }, elements: [] }).error);
+  assert.ok(core.validateAndNormalizeTemplate({ label: { w: "abc", h: 30 }, elements: [] }).error);
+  assert.ok(core.validateAndNormalizeTemplate({ label: { w: 50, h: 30 }, elements: [{ type: "bad" }] }).error);
+  assert.ok(core.validateAndNormalizeTemplate({
+    label: { w: 50, h: 30 },
+    elements: [{ type: "image", w: 10, h: 10, src: "javascript:alert(1)" }]
+  }).error);
+
+  const good = core.validateAndNormalizeTemplate({
+    label: { w: 50, h: 30, cols: 2 },
+    elements: [{ id: "el1", type: "text", x: 1, y: 1, w: 40, h: 6, text: "Hi" }]
+  });
+  assert.equal(good.error, null);
+  assert.equal(good.doc.label.cols, 2);
+  assert.equal(good.doc.elements[0].fontFamily, "sans");
 });
 
 test("parsePastedData handles quoted CSV with commas, escaped quotes, newlines, and BOM", () => {
@@ -97,9 +141,6 @@ test("decodeTextBuffer decodes UTF-8 BOM, UTF-8, and GB18030/GBK Chinese bytes",
   const utf8Bom = Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from("产品名,数量\n花架,2", "utf8")]);
   assert.equal(core.decodeTextBuffer(new Uint8Array(utf8Bom)), "产品名,数量\n花架,2");
 
-  // GBK bytes for "产品名,数量\n花架,2":
-  // 产=B2FA 品=C6B7 名=C3FB 数=CAFD 量=C1BF 花=BBA8 架=BCDÜ? Wait: 架=BCDÜ-> actually let's check iconv or known bytes:
-  // "测试" in GBK = B2E2 CAD4
   const gbkTest = new Uint8Array([0xB2, 0xE2, 0xCA, 0xD4, 0x2C, 0x31]);
   assert.equal(core.decodeTextBuffer(gbkTest), "测试,1");
 });

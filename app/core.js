@@ -208,8 +208,8 @@
           if (qr.isDark(r, c)) rects += '<rect x="' + c + '" y="' + r + '" width="1" height="1"/>';
         }
       }
-      return '<svg viewBox="-2 -2 ' + (n + 4) + " " + (n + 4) + '" preserveAspectRatio="xMidYMid meet" shape-rendering="crispEdges">' +
-        '<rect x="-2" y="-2" width="' + (n + 4) + '" height="' + (n + 4) + '" fill="#fff"/><g fill="#000">' + rects + "</g></svg>";
+      return '<svg viewBox="-4 -4 ' + (n + 8) + " " + (n + 8) + '" preserveAspectRatio="xMidYMid meet" shape-rendering="crispEdges">' +
+        '<rect x="-4" y="-4" width="' + (n + 8) + '" height="' + (n + 8) + '" fill="#fff"/><g fill="#000">' + rects + "</g></svg>";
     } catch (e) {
       return '<div style="color:#c00;font-size:11px">二维码内容太长</div>';
     }
@@ -281,8 +281,12 @@
     });
   }
 
-  function qtyOf(row) {
-    if (!row) return 1;
+  var MAX_ROW_QTY = 999;
+  var MAX_BATCH_LABELS = 5000;
+  var CONFIRM_BATCH_LABELS = 300;
+
+  function inspectQty(row) {
+    if (!row) return { qty: 1, raw: undefined, invalid: false, capped: false };
     var keys = ["数量", "打印数量", "份数", "qty", "Qty", "QTY"];
     var raw;
     for (var i = 0; i < keys.length; i++) {
@@ -291,10 +295,169 @@
         break;
       }
     }
-    if (raw === undefined || raw === null || String(raw).trim() === "") return 1;
-    var q = parseInt(String(raw).trim(), 10);
-    if (!isFinite(q)) return 1;
-    return clamp(q, 0, 999);
+    if (raw === undefined || raw === null || String(raw).trim() === "") {
+      return { qty: 1, raw: raw, invalid: false, capped: false };
+    }
+    var trimmed = String(raw).trim();
+    if (!/^-?\d+(\.\d+)?$/.test(trimmed)) {
+      return { qty: 1, raw: trimmed, invalid: true, capped: false };
+    }
+    var q = Math.floor(Number(trimmed));
+    if (!isFinite(q) || q < 0) {
+      return { qty: 0, raw: trimmed, invalid: true, capped: false };
+    }
+    if (q > MAX_ROW_QTY) {
+      return { qty: MAX_ROW_QTY, raw: trimmed, invalid: false, capped: true };
+    }
+    return { qty: q, raw: trimmed, invalid: false, capped: false };
+  }
+
+  function qtyOf(row) {
+    return inspectQty(row).qty;
+  }
+
+  function validateBarcodesForRows(elements, rowEntries) {
+    var barcodeEls = (elements || []).filter(function (el) { return el && el.type === "barcode"; });
+    var errors = [];
+    if (!barcodeEls.length) return { ok: true, errors: errors };
+    (rowEntries || [{ rowNum: null, row: null }]).forEach(function (entry) {
+      barcodeEls.forEach(function (el) {
+        var val = bindText(el.text, entry.row);
+        var info = barcodeRenderInfo(val, el.barcodeType);
+        if (!info.svg) {
+          errors.push({
+            rowNum: entry.rowNum,
+            text: val,
+            barcodeType: el.barcodeType || "code128",
+            error: info.error
+          });
+        }
+      });
+    });
+    return { ok: errors.length === 0, errors: errors };
+  }
+
+  var VALID_EL_TYPES = { text: 1, barcode: 1, qrcode: 1, image: 1, shape: 1, table: 1 };
+  var VALID_ALIGN = { left: 1, center: 1, right: 1 };
+  var VALID_VALIGN = { top: 1, middle: 1, bottom: 1 };
+  var VALID_FONTS = { narrow: 1, sans: 1, serif: 1, mono: 1 };
+  var VALID_BARCODE = { code128: 1, code39: 1, ean13: 1 };
+  var VALID_ECC = { L: 1, M: 1, Q: 1, H: 1 };
+  var VALID_SHAPES = { rect: 1, round: 1, ellipse: 1, line: 1, vline: 1 };
+
+  function isPlainObj(v) {
+    return !!v && typeof v === "object" && !Array.isArray(v);
+  }
+
+  function finiteOr(v, fallback) {
+    if (v === undefined || v === null || v === "") return fallback;
+    var n = Number(v);
+    return typeof v !== "boolean" && isFinite(n) ? n : null;
+  }
+
+  function validateAndNormalizeTemplate(raw) {
+    if (!isPlainObj(raw)) return { doc: null, error: "模板根结构必须是 JSON 对象" };
+    if (!isPlainObj(raw.label)) return { doc: null, error: "模板缺少有效的 label 配置对象" };
+    if (!Array.isArray(raw.elements)) return { doc: null, error: "模板缺少 elements 元素数组" };
+    if (raw.elements.length > 200) return { doc: null, error: "模板元素过多（最多支持 200 个）" };
+
+    var L = raw.label;
+    var lw = finiteOr(L.w, null);
+    var lh = finiteOr(L.h, null);
+    if (lw === null || lh === null || lw <= 0 || lh <= 0) {
+      return { doc: null, error: "标签宽度和高度必须是大于 0 的数字" };
+    }
+    var cols = finiteOr(L.cols, 1);
+    if (cols === null || cols < 1) {
+      return { doc: null, error: "标签排版列数（cols）必须 >= 1" };
+    }
+    var colGap = finiteOr(L.colGap, 2);
+    var rowGap = finiteOr(L.rowGap, 2);
+    var offsetX = finiteOr(L.offsetX, 0);
+    var offsetY = finiteOr(L.offsetY, 0);
+    var copies = finiteOr(L.copies, 1);
+    if (colGap === null || rowGap === null || offsetX === null || offsetY === null || copies === null) {
+      return { doc: null, error: "标签间距、偏移或份数包含无效数字" };
+    }
+
+    var normLabel = {
+      w: r2(clamp(lw, 10, 200)),
+      h: r2(clamp(lh, 10, 200)),
+      cols: clamp(Math.round(cols), 1, 3),
+      colGap: r2(clamp(colGap, 0, 20)),
+      rowGap: r2(clamp(rowGap, 0, 20)),
+      offsetX: r2(clamp(offsetX, -15, 15)),
+      offsetY: r2(clamp(offsetY, -15, 15)),
+      copies: clamp(Math.round(copies), 1, 999),
+      color: !!L.color
+    };
+
+    var normElements = [];
+    var usedIds = {};
+    var nextId = 1;
+    for (var i = 0; i < raw.elements.length; i++) {
+      var e = raw.elements[i];
+      if (!isPlainObj(e)) return { doc: null, error: "第 " + (i + 1) + " 个元素格式无效" };
+      if (!VALID_EL_TYPES[e.type]) return { doc: null, error: "第 " + (i + 1) + " 个元素类型不受支持：" + String(e.type) };
+
+      var x = finiteOr(e.x, 5);
+      var y = finiteOr(e.y, 5);
+      var w = finiteOr(e.w, 30);
+      var h = finiteOr(e.h, 8);
+      if (x === null || y === null || w === null || h === null || w <= 0 || h <= 0) {
+        return { doc: null, error: "第 " + (i + 1) + " 个元素的坐标或宽高无效" };
+      }
+
+      var fontSize = finiteOr(e.fontSize, 12);
+      var defStroke = e.type === "table" ? 0.3 : 0.4;
+      var strokeWidth = finiteOr(e.strokeWidth, defStroke);
+      if (fontSize === null || strokeWidth === null) {
+        return { doc: null, error: "第 " + (i + 1) + " 个元素的字号或线宽无效" };
+      }
+
+      var src = e.src != null ? String(e.src) : "";
+      if (e.type === "image" && src && !/^data:image\/[a-z0-9.+-]+;base64,/i.test(src) && !/^data:image\/svg\+xml/i.test(src)) {
+        return { doc: null, error: "第 " + (i + 1) + " 个图片元素来源格式不受支持（仅支持 base64/svg data URL）" };
+      }
+
+      var rot = Number(e.rotate || 0);
+      if ([0, 90, 180, 270].indexOf(rot) < 0) rot = 0;
+
+      var id = typeof e.id === "string" && /^el\d+$/.test(e.id) && !usedIds[e.id] ? e.id : null;
+      if (!id) {
+        while (usedIds["el" + nextId]) nextId++;
+        id = "el" + nextId++;
+      }
+      usedIds[id] = true;
+
+      normElements.push({
+        id: id,
+        type: e.type,
+        x: r2(clamp(x, -200, 400)),
+        y: r2(clamp(y, -200, 400)),
+        w: r2(clamp(w, 1, 400)),
+        h: r2(clamp(h, 0.5, 400)),
+        text: e.text != null ? String(e.text) : "",
+        fontSize: r2(clamp(fontSize, 4, 72)),
+        fontFamily: VALID_FONTS[e.fontFamily] ? e.fontFamily : "sans",
+        autoFit: !!e.autoFit,
+        bold: !!e.bold,
+        invert: !!e.invert,
+        align: VALID_ALIGN[e.align] ? e.align : "center",
+        valign: VALID_VALIGN[e.valign] ? e.valign : "middle",
+        showText: e.showText === undefined ? true : !!e.showText,
+        barcodeType: VALID_BARCODE[e.barcodeType] ? e.barcodeType : "code128",
+        qrEcc: VALID_ECC[e.qrEcc] ? e.qrEcc : "M",
+        src: src,
+        shape: VALID_SHAPES[e.shape] ? e.shape : "rect",
+        strokeWidth: r2(clamp(strokeWidth, 0.1, 5)),
+        fill: e.fill === "solid" ? "solid" : "none",
+        rotate: rot,
+        locked: !!e.locked
+      });
+    }
+
+    return { doc: { label: normLabel, elements: normElements }, error: null };
   }
 
   function totalWidth(label) {
@@ -426,6 +589,9 @@
   }
 
   return {
+    MAX_ROW_QTY: MAX_ROW_QTY,
+    MAX_BATCH_LABELS: MAX_BATCH_LABELS,
+    CONFIRM_BATCH_LABELS: CONFIRM_BATCH_LABELS,
     encodeCode128: encodeCode128,
     code128Bits: code128Bits,
     encodeCode39Bits: encodeCode39Bits,
@@ -442,7 +608,10 @@
     bindText: bindText,
     extractPlaceholders: extractPlaceholders,
     findUnboundPlaceholders: findUnboundPlaceholders,
+    inspectQty: inspectQty,
     qtyOf: qtyOf,
+    validateBarcodesForRows: validateBarcodesForRows,
+    validateAndNormalizeTemplate: validateAndNormalizeTemplate,
     totalWidth: totalWidth,
     fitText: fitText,
     parseDelimitedRows: parseDelimitedRows,

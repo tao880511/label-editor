@@ -120,18 +120,18 @@ function doPrint(sender, opts, silent) {
     };
     if (opts.deviceName) options.deviceName = opts.deviceName;
     let done = false;
-    const timer = setTimeout(() => {
+    const timer = silent ? setTimeout(() => {
       if (!done) { done = true; resolve({ success: false, failureReason: '打印超时（30秒无响应），检查打印机是否开机/连线' }); }
-    }, 30000);
+    }, 30000) : null;
     try {
       w.webContents.print(options, (success, failureReason) => {
         if (done) return;
         done = true;
-        clearTimeout(timer);
+        if (timer) clearTimeout(timer);
         resolve({ success: !!success, failureReason: failureReason || '' });
       });
     } catch (err) {
-      if (!done) { done = true; clearTimeout(timer); resolve({ success: false, failureReason: String(err && err.message || err) }); }
+      if (!done) { done = true; if (timer) clearTimeout(timer); resolve({ success: false, failureReason: String(err && err.message || err) }); }
     }
   });
 }
