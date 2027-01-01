@@ -1,0 +1,46 @@
+{
+  "name": "label-editor",
+  "version": "1.0.1",
+  "description": "标签编辑打印软件",
+  "main": "app/main.js",
+  "author": "Aobrodzo",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis portable"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^24.13.3",
+    "qrcode-generator": "^1.4.4",
+    "xlsx": "^0.18.5"
+  },
+  "build": {
+    "appId": "com.aobrodzo.labeleditor",
+    "productName": "标签编辑打印",
+    "files": [
+      "app/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "signAndEditExecutable": false,
+      "artifactName": "LabelEditor-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "标签编辑打印"
+    },
+    "portable": {
+      "artifactName": "LabelEditor-${version}-portable.exe"
+    }
+  }
+}
