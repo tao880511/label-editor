@@ -1,0 +1,453 @@
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory(require("./vendor/qrcode.js"));
+  } else {
+    root.LabelCore = factory(root.qrcode);
+  }
+})(typeof self !== "undefined" ? self : this, function (qrcodeLib) {
+  "use strict";
+
+  /* ================= Code 128 ================= */
+  var C128 = ("212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 " +
+    "221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 " +
+    "221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 " +
+    "212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 " +
+    "231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 " +
+    "231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 " +
+    "314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 " +
+    "112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 " +
+    "111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 " +
+    "214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 " +
+    "114131 311141 411131 211412 211214 211232 2331112").split(" ");
+
+  function isDigit(ch) { return ch >= "0" && ch <= "9"; }
+  function digitRun(text, i) {
+    var n = 0;
+    while (i + n < text.length && isDigit(text[i + n])) n++;
+    return n;
+  }
+
+  function encodeCode128(text) {
+    if (!text) return null;
+    for (var k = 0; k < text.length; k++) {
+      var c = text.charCodeAt(k);
+      if (c < 32 || c > 126) return null;
+    }
+    var values = [], i = 0, subset, run0 = digitRun(text, 0);
+    if (run0 >= 4 || (run0 === text.length && run0 >= 2 && run0 % 2 === 0)) {
+      values.push(105); subset = "C";
+    } else {
+      values.push(104); subset = "B";
+    }
+    while (i < text.length) {
+      if (subset === "B") {
+        var run = digitRun(text, i);
+        if (run >= 4) {
+          if (run % 2 === 1) { values.push(text.charCodeAt(i) - 32); i++; }
+          values.push(99); subset = "C";
+        } else {
+          values.push(text.charCodeAt(i) - 32); i++;
+        }
+      } else {
+        if (i + 1 < text.length && isDigit(text[i]) && isDigit(text[i + 1])) {
+          values.push(parseInt(text.substr(i, 2), 10)); i += 2;
+        } else {
+          values.push(100); subset = "B";
+        }
+      }
+    }
+    var sum = values[0];
+    for (var j = 1; j < values.length; j++) sum += j * values[j];
+    values.push(sum % 103);
+    values.push(106);
+    return values;
+  }
+
+  function code128Bits(text) {
+    var values = encodeCode128(text);
+    if (!values) return null;
+    var bits = "";
+    for (var i = 0; i < values.length; i++) {
+      var pat = C128[values[i]];
+      for (var s = 0; s < pat.length; s++) {
+        bits += (s % 2 === 0 ? "1" : "0").repeat(pat.charCodeAt(s) - 48);
+      }
+    }
+    return bits;
+  }
+
+  /* ================= Code 39 ================= */
+  var C39 = {
+    "0": "000110100", "1": "100100001", "2": "001100001", "3": "101100000", "4": "000110001",
+    "5": "100110000", "6": "001110000", "7": "000100101", "8": "100100100", "9": "001100100",
+    "A": "100001001", "B": "001001001", "C": "101001000", "D": "000011001", "E": "100011000",
+    "F": "001011000", "G": "000001101", "H": "100001100", "I": "001001100", "J": "000011100",
+    "K": "100000011", "L": "001000011", "M": "101000010", "N": "000010011", "O": "100010010",
+    "P": "001010010", "Q": "000000111", "R": "100000110", "S": "001000110", "T": "000010110",
+    "U": "110000001", "V": "011000001", "W": "111000000", "X": "010010001", "Y": "110010000",
+    "Z": "011010000", "-": "010000101", ".": "110000100", " ": "011000100", "*": "010010100",
+    "$": "010101000", "/": "010100010", "+": "010001010", "%": "000101010"
+  };
+
+  function encodeCode39Bits(text) {
+    if (!text) return null;
+    var up = String(text).toUpperCase();
+    for (var i = 0; i < up.length; i++) {
+      if (!C39[up[i]] || up[i] === "*") return null;
+    }
+    var full = "*" + up + "*";
+    var bits = "";
+    for (var c = 0; c < full.length; c++) {
+      if (c > 0) bits += "0";
+      var pat = C39[full[c]];
+      for (var k = 0; k < pat.length; k++) {
+        var w = pat[k] === "1" ? 3 : 1;
+        bits += (k % 2 === 0 ? "1" : "0").repeat(w);
+      }
+    }
+    return bits;
+  }
+
+  /* ================= EAN-13 ================= */
+  var EAN_L = [
+    "0001101", "0011001", "0010011", "0111101", "0100011",
+    "0110001", "0101111", "0111011", "0110111", "0001011"
+  ];
+  var EAN_R = EAN_L.map(function (p) {
+    return p.replace(/[01]/g, function (b) { return b === "1" ? "0" : "1"; });
+  });
+  var EAN_G = EAN_R.map(function (p) {
+    return p.split("").reverse().join("");
+  });
+  var EAN_PARITY = [
+    "LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG",
+    "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"
+  ];
+
+  function ean13CheckDigit(digits12) {
+    var sum = 0;
+    for (var i = 0; i < 12; i++) {
+      sum += (i % 2 === 0 ? 1 : 3) * parseInt(digits12[i], 10);
+    }
+    return (10 - (sum % 10)) % 10;
+  }
+
+  function encodeEAN13Bits(text) {
+    if (!text) return null;
+    var s = String(text).trim();
+    if (!/^\d{12,13}$/.test(s)) return null;
+    var check = ean13CheckDigit(s.slice(0, 12));
+    if (s.length === 13) {
+      if (parseInt(s[12], 10) !== check) return null;
+    } else {
+      s = s + String(check);
+    }
+    var parity = EAN_PARITY[parseInt(s[0], 10)];
+    var bits = "101";
+    for (var i = 1; i <= 6; i++) {
+      var d = parseInt(s[i], 10);
+      bits += parity[i - 1] === "L" ? EAN_L[d] : EAN_G[d];
+    }
+    bits += "01010";
+    for (var j = 7; j <= 12; j++) {
+      bits += EAN_R[parseInt(s[j], 10)];
+    }
+    bits += "101";
+    return { bits: bits, code: s };
+  }
+
+  function bitsToBarcodeSVG(bits, quietModules) {
+    var q = quietModules != null ? quietModules : 10;
+    var rects = "", x = 0;
+    while (x < bits.length) {
+      if (bits[x] === "1") {
+        var x2 = x;
+        while (x2 < bits.length && bits[x2] === "1") x2++;
+        rects += '<rect x="' + x + '" y="0" width="' + (x2 - x) + '" height="10"/>';
+        x = x2;
+      } else {
+        x++;
+      }
+    }
+    return '<svg viewBox="' + (-q) + ' 0 ' + (bits.length + q * 2) + ' 10" preserveAspectRatio="none" shape-rendering="crispEdges">' +
+      '<rect x="' + (-q) + '" y="0" width="' + (bits.length + q * 2) + '" height="10" fill="#fff"/><g fill="#000">' + rects + "</g></svg>";
+  }
+
+  function barcodeRenderInfo(text, barcodeType) {
+    var type = barcodeType || "code128";
+    var raw = String(text == null ? "" : text).trim();
+    if (!raw) return { svg: null, displayText: "", error: "条码内容为空" };
+    if (type === "code39") {
+      var b39 = encodeCode39Bits(raw);
+      if (!b39) return { svg: null, displayText: raw, error: "Code39 仅支持 0-9 A-Z - . 空格 $ / + %" };
+      return { svg: bitsToBarcodeSVG(b39, 10), displayText: raw.toUpperCase(), error: null };
+    }
+    if (type === "ean13") {
+      var ean = encodeEAN13Bits(raw);
+      if (!ean) return { svg: null, displayText: raw, error: "EAN-13 需 12 位数字或校验正确的 13 位数字" };
+      return { svg: bitsToBarcodeSVG(ean.bits, 10), displayText: ean.code, error: null };
+    }
+    var b128 = code128Bits(raw);
+    if (!b128) return { svg: null, displayText: raw, error: "条码仅支持英文/数字/ASCII 符号" };
+    return { svg: bitsToBarcodeSVG(b128, 10), displayText: raw, error: null };
+  }
+
+  function barcodeSVG(text, barcodeType) {
+    return barcodeRenderInfo(text, barcodeType).svg;
+  }
+
+  function qrSVG(text, ecc) {
+    try {
+      var level = (ecc === "L" || ecc === "M" || ecc === "Q" || ecc === "H") ? ecc : "M";
+      var qr = qrcodeLib(0, level);
+      qr.addData(text || " ", "Byte");
+      qr.make();
+      var n = qr.getModuleCount(), rects = "";
+      for (var r = 0; r < n; r++) {
+        for (var c = 0; c < n; c++) {
+          if (qr.isDark(r, c)) rects += '<rect x="' + c + '" y="' + r + '" width="1" height="1"/>';
+        }
+      }
+      return '<svg viewBox="-2 -2 ' + (n + 4) + " " + (n + 4) + '" preserveAspectRatio="xMidYMid meet" shape-rendering="crispEdges">' +
+        '<rect x="-2" y="-2" width="' + (n + 4) + '" height="' + (n + 4) + '" fill="#fff"/><g fill="#000">' + rects + "</g></svg>";
+    } catch (e) {
+      return '<div style="color:#c00;font-size:11px">二维码内容太长</div>';
+    }
+  }
+
+  /* ================= 基础工具 ================= */
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (ch) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
+    });
+  }
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  function r2(v) { return Math.round(v * 100) / 100; }
+
+  var FONT_FAMILIES = {
+    narrow: "'Bahnschrift Condensed','Arial Narrow','Liberation Sans Narrow','Noto Sans Condensed','Arial','Microsoft YaHei',sans-serif",
+    sans: "'Microsoft YaHei','PingFang SC','Segoe UI',sans-serif",
+    serif: "'SimSun','Songti SC','Noto Serif CJK SC',serif",
+    mono: "Consolas,'Courier New',monospace"
+  };
+
+  function fontFamilyOf(el) { return FONT_FAMILIES[el.fontFamily] || FONT_FAMILIES.sans; }
+
+  function bindText(text, row) {
+    if (row) {
+      var lowerMap = null;
+      return String(text || "").replace(/\{([^{}]+)\}/g, function (m, k) {
+        var key = k.trim();
+        if (Object.prototype.hasOwnProperty.call(row, key) && row[key] != null) {
+          return String(row[key]);
+        }
+        if (!lowerMap) {
+          lowerMap = {};
+          Object.keys(row).forEach(function (rk) {
+            lowerMap[rk.trim().toLowerCase()] = row[rk];
+          });
+        }
+        var lk = key.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(lowerMap, lk) && lowerMap[lk] != null) {
+          return String(lowerMap[lk]);
+        }
+        return m;
+      });
+    }
+    return String(text || "")
+      .replace(/\{FNSKU\}/gi, "X000EXAMPLE")
+      .replace(/\{产品名\}/g, 'New - Example Corner Plant Stand 27" Tall, Black Metal')
+      .replace(/\{([^{}]+)\}/g, "$1");
+  }
+
+  function extractPlaceholders(elements) {
+    var seen = {}, list = [];
+    (elements || []).forEach(function (el) {
+      var str = String(el.text || "");
+      var re = /\{([^{}]+)\}/g, m;
+      while ((m = re.exec(str)) !== null) {
+        var name = m[1].trim();
+        if (name && !seen[name]) { seen[name] = true; list.push(name); }
+      }
+    });
+    return list;
+  }
+
+  function findUnboundPlaceholders(elements, cols) {
+    var colSet = {};
+    (cols || []).forEach(function (c) { colSet[String(c).trim().toLowerCase()] = true; });
+    return extractPlaceholders(elements).filter(function (p) {
+      return !colSet[p.toLowerCase()];
+    });
+  }
+
+  function qtyOf(row) {
+    if (!row) return 1;
+    var keys = ["数量", "打印数量", "份数", "qty", "Qty", "QTY"];
+    var raw;
+    for (var i = 0; i < keys.length; i++) {
+      if (Object.prototype.hasOwnProperty.call(row, keys[i])) {
+        raw = row[keys[i]];
+        break;
+      }
+    }
+    if (raw === undefined || raw === null || String(raw).trim() === "") return 1;
+    var q = parseInt(String(raw).trim(), 10);
+    if (!isFinite(q)) return 1;
+    return clamp(q, 0, 999);
+  }
+
+  function totalWidth(label) {
+    return r2(label.w * label.cols + label.colGap * (label.cols - 1));
+  }
+
+  function fitText(el, text, measureWidthMm) {
+    var base = el.fontSize || 12;
+    var boxW = Math.max(1, (el.w || 10) - 0.8);
+    var lines = String(text).split("\n");
+    var measure = measureWidthMm || function (line, pt) {
+      var factor = 0.55;
+      var w = 0;
+      for (var i = 0; i < line.length; i++) {
+        w += line.charCodeAt(i) > 255 ? 1.0 : factor;
+      }
+      return w * pt * 25.4 / 72;
+    };
+    var widest = Math.max.apply(null, lines.map(function (l) { return measure(l, base, el); }).concat([0.1]));
+    if (widest <= boxW) return { size: base, scaleX: 1, text: text };
+    var ratio = boxW / widest;
+    var size = Math.max(7, Math.round(base * Math.max(0.72, Math.sqrt(ratio)) * 10) / 10);
+    if (size > base) size = base;
+    var actualWidest = Math.max.apply(null, lines.map(function (l) { return measure(l, size, el); }).concat([0.1]));
+    var scaleX = Math.min(1, boxW / actualWidest);
+    var out = text;
+    if (scaleX < 0.5 && lines.length === 1) {
+      var keep = Math.max(8, Math.floor(text.length * (0.5 / scaleX) * 0.98));
+      while (keep > 8) {
+        var head = Math.ceil(keep * 0.55), tail = keep - head;
+        out = text.slice(0, head) + "..." + text.slice(text.length - tail);
+        scaleX = boxW / Math.max(0.1, measure(out, size, el));
+        if (scaleX >= 0.5) break;
+        keep -= 2;
+      }
+      scaleX = Math.min(1, scaleX);
+    }
+    return { size: size, scaleX: Math.min(1, Math.floor(scaleX * 1000) / 1000), text: out };
+  }
+
+  /* ================= CSV / TSV 解析（支持引号、换行、BOM、GBK） ================= */
+  function parseDelimitedRows(text, delimiter) {
+    var src = String(text || "").replace(/^\uFEFF/, "");
+    var rows = [], row = [], field = "", inQuotes = false;
+    for (var i = 0; i < src.length; i++) {
+      var ch = src[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (src[i + 1] === '"') { field += '"'; i++; }
+          else inQuotes = false;
+        } else {
+          field += ch;
+        }
+      } else {
+        if (ch === '"' && field === "") {
+          inQuotes = true;
+        } else if (ch === delimiter) {
+          row.push(field.trim());
+          field = "";
+        } else if (ch === "\r" || ch === "\n") {
+          if (ch === "\r" && src[i + 1] === "\n") i++;
+          row.push(field.trim());
+          field = "";
+          if (row.some(function (c) { return c !== ""; })) rows.push(row);
+          row = [];
+        } else {
+          field += ch;
+        }
+      }
+    }
+    if (field !== "" || row.length > 0) {
+      row.push(field.trim());
+      if (row.some(function (c) { return c !== ""; })) rows.push(row);
+    }
+    return rows;
+  }
+
+  function detectDelimiter(text) {
+    var firstLine = String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/)[0] || "";
+    if (firstLine.indexOf("\t") >= 0) return "\t";
+    if (firstLine.indexOf(",") >= 0) return ",";
+    if (firstLine.indexOf(";") >= 0) return ";";
+    return "\t";
+  }
+
+  function parsePastedData(text) {
+    var trimmed = String(text || "").replace(/^\uFEFF/, "").trim();
+    if (!trimmed) return { error: "先粘贴数据（第一行列名），或打开 Excel/CSV 文件" };
+    var delim = detectDelimiter(trimmed);
+    var matrix = parseDelimitedRows(trimmed, delim);
+    if (matrix.length < 2) return { error: "没有数据行，第一行要是列名，第二行起是数据" };
+    var rawCols = matrix[0];
+    var cols = [], used = {};
+    rawCols.forEach(function (c, idx) {
+      var name = String(c || "").trim() || ("列" + (idx + 1));
+      if (used[name]) {
+        var n = 2;
+        while (used[name + "_" + n]) n++;
+        name = name + "_" + n;
+      }
+      used[name] = true;
+      cols.push(name);
+    });
+    var rows = matrix.slice(1).map(function (parts) {
+      var obj = {};
+      cols.forEach(function (c, i) {
+        obj[c] = parts[i] != null ? String(parts[i]).trim() : "";
+      });
+      return obj;
+    });
+    return { cols: cols, rows: rows, error: null };
+  }
+
+  function decodeTextBuffer(uint8) {
+    if (!uint8 || !uint8.length) return "";
+    /* UTF-8 BOM */
+    if (uint8.length >= 3 && uint8[0] === 0xEF && uint8[1] === 0xBB && uint8[2] === 0xBF) {
+      return new TextDecoder("utf-8").decode(uint8.subarray(3));
+    }
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(uint8);
+    } catch (_e) {
+      try {
+        return new TextDecoder("gb18030").decode(uint8);
+      } catch (_e2) {
+        return new TextDecoder("utf-8").decode(uint8);
+      }
+    }
+  }
+
+  return {
+    encodeCode128: encodeCode128,
+    code128Bits: code128Bits,
+    encodeCode39Bits: encodeCode39Bits,
+    ean13CheckDigit: ean13CheckDigit,
+    encodeEAN13Bits: encodeEAN13Bits,
+    barcodeRenderInfo: barcodeRenderInfo,
+    barcodeSVG: barcodeSVG,
+    qrSVG: qrSVG,
+    esc: esc,
+    clamp: clamp,
+    r2: r2,
+    FONT_FAMILIES: FONT_FAMILIES,
+    fontFamilyOf: fontFamilyOf,
+    bindText: bindText,
+    extractPlaceholders: extractPlaceholders,
+    findUnboundPlaceholders: findUnboundPlaceholders,
+    qtyOf: qtyOf,
+    totalWidth: totalWidth,
+    fitText: fitText,
+    parseDelimitedRows: parseDelimitedRows,
+    detectDelimiter: detectDelimiter,
+    parsePastedData: parsePastedData,
+    decodeTextBuffer: decodeTextBuffer
+  };
+});
