@@ -51,6 +51,9 @@ test("QR SVG preserves 1:1 aspect ratio, 4-module ISO quiet zone, and supports U
   assert.ok(svg.includes('viewBox="-4 -4 '));
   assert.ok(svg.includes('preserveAspectRatio="xMidYMid meet"'));
   assert.ok(svg.includes("<rect"));
+
+  assert.equal(core.qrRenderInfo("", "M").svg, null);
+  assert.equal(core.qrRenderInfo("A".repeat(4000), "H").svg, null);
 });
 
 test("bindText and findUnboundPlaceholders support case-insensitive fallback", () => {
@@ -60,7 +63,7 @@ test("bindText and findUnboundPlaceholders support case-insensitive fallback", (
   assert.equal(core.bindText("{FNSKU}", null), "X000EXAMPLE");
 
   const missing = core.findUnboundPlaceholders(
-    [{ text: "{fnsku}" }, { text: "{BadCol}" }, { text: "{产品名}" }],
+    [{ type: "text", text: "{fnsku}" }, { type: "barcode", text: "{BadCol}" }, { type: "image", text: "{Ignored}" }, { type: "shape", text: "{Ignored2}" }],
     ["FNSKU", "产品名"]
   );
   assert.deepEqual(missing, ["BadCol"]);
@@ -79,23 +82,38 @@ test("qtyOf and inspectQty handle 0, aliases, invalid values, and caps", () => {
   assert.equal(core.inspectQty({ "数量": "2000" }).capped, true);
 });
 
-test("validateBarcodesForRows detects invalid barcodes across batch rows", () => {
-  const els = [{ type: "barcode", barcodeType: "code128", text: "{FNSKU}" }];
-  const okRes = core.validateBarcodesForRows(els, [
-    { rowNum: 1, row: { FNSKU: "X000ABC" } },
-    { rowNum: 2, row: { FNSKU: "X001DEF" } }
-  ]);
+test("validatePrintElements detects invalid barcodes, oversized/empty QR, and unmatched placeholders", () => {
+  const els = [
+    { type: "barcode", barcodeType: "code128", text: "{FNSKU}" },
+    { type: "qrcode", qrEcc: "H", text: "{URL}" }
+  ];
+  const okRes = core.validatePrintElements(els, [
+    { rowNum: 1, row: { FNSKU: "X000ABC", URL: "https://a.com" } },
+    { rowNum: 2, row: { FNSKU: "X001DEF", URL: "https://b.com" } }
+  ], ["FNSKU", "URL"]);
   assert.equal(okRes.ok, true);
 
-  const badRes = core.validateBarcodesForRows(els, [
-    { rowNum: 1, row: { FNSKU: "X000ABC" } },
-    { rowNum: 2, row: { FNSKU: "中文错误" } },
-    { rowNum: 3, row: { FNSKU: "" } }
-  ]);
+  const badRes = core.validatePrintElements(els, [
+    { rowNum: 1, row: { FNSKU: "X000ABC", URL: "https://a.com" } },
+    { rowNum: 2, row: { FNSKU: "中文错误", URL: "A".repeat(4000) } },
+    { rowNum: 3, row: { FNSKU: "", URL: "" } }
+  ], ["FNSKU", "URL"]);
   assert.equal(badRes.ok, false);
-  assert.equal(badRes.errors.length, 2);
-  assert.equal(badRes.errors[0].rowNum, 2);
-  assert.equal(badRes.errors[1].rowNum, 3);
+  assert.equal(badRes.errors.length, 4);
+  assert.equal(badRes.errors[0].kind, "barcode");
+  assert.equal(badRes.errors[1].kind, "qrcode");
+  assert.equal(badRes.errors[2].kind, "barcode");
+  assert.equal(badRes.errors[3].kind, "qrcode");
+
+  // Unmatched placeholder inside Code128 barcode must also fail when dataCols is provided
+  const phRes = core.validatePrintElements(
+    [{ type: "barcode", barcodeType: "code128", text: "{SKU}" }],
+    [{ rowNum: 1, row: { FNSKU: "X000ABC" } }],
+    ["FNSKU"]
+  );
+  assert.equal(phRes.ok, false);
+  assert.equal(phRes.errors[0].kind, "placeholder");
+  assert.equal(phRes.errors[0].text, "{SKU}");
 });
 
 test("validateAndNormalizeTemplate rejects broken templates and sanitizes valid ones", () => {

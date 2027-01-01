@@ -216,8 +216,32 @@ def run():
         finally:
             os.unlink(xlsx_path)
 
+        # 16. Oversized QR code blocking & unmatched placeholder blocking
+        page.click('[data-add="qrcode"]')
+        page.locator("#elText").fill("A" * 4000)
+        page.locator("#elText").dispatch_event("change")
+        qr_block = page.evaluate("window._labelApp.printLabels(true, 'silent')")
+        assert qr_block and qr_block.get("blocked") is True
+        assert "二维码" in page.evaluate("window.__lastAlert")
+        page.click("#btnPrintBatchDialog")
+        assert page.locator("#btnPreviewPrint").is_disabled()
+        page.keyboard.press("Escape")
+        page.locator("#labelCanvas .el.selected").click()
+        page.keyboard.press("Delete")
+
+        # Unmatched placeholder {不存在列} while batch data is loaded must block print
+        page.click('[data-add="text"]')
+        page.locator("#elText").fill("{不存在列}")
+        page.locator("#elText").dispatch_event("change")
+        ph_block = page.evaluate("window._labelApp.printLabels(true, 'silent')")
+        assert ph_block and ph_block.get("blocked") is True
+        assert "{不存在列}" in page.evaluate("window.__lastAlert")
+        page.click("#btnPrintBatchDialog")
+        assert page.locator("#btnPreviewPrint").is_disabled()
+        page.keyboard.press("Escape")
+
         assert not errors, f"Runtime errors detected: {errors}"
-        print("E2E OK: 8 PDF pages, barcode block, bad template reject, batch caps, GBK CSV, multi-sheet Excel, 0 errors!")
+        print("E2E OK: 8 PDF pages, barcode/QR/placeholder block, bad template reject, batch caps, GBK CSV, multi-sheet Excel, 0 errors!")
         browser.close()
 
 
