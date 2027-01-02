@@ -170,7 +170,7 @@
       }
     }
     return '<svg viewBox="' + (-q) + ' 0 ' + (bits.length + q * 2) + ' 10" preserveAspectRatio="none" shape-rendering="crispEdges">' +
-      '<rect x="' + (-q) + '" y="0" width="' + (bits.length + q * 2) + '" height="10" fill="#fff"/><g fill="#000">' + rects + "</g></svg>";
+      '<g fill="#000">' + rects + "</g></svg>";
   }
 
   function barcodeRenderInfo(text, barcodeType) {
@@ -212,7 +212,7 @@
       }
       return {
         svg: '<svg viewBox="-4 -4 ' + (n + 8) + " " + (n + 8) + '" preserveAspectRatio="xMidYMid meet" shape-rendering="crispEdges">' +
-          '<rect x="-4" y="-4" width="' + (n + 8) + '" height="' + (n + 8) + '" fill="#fff"/><g fill="#000">' + rects + "</g></svg>",
+          '<g fill="#000">' + rects + "</g></svg>",
         error: null
       };
     } catch (e) {
@@ -487,12 +487,14 @@
         autoFit: !!e.autoFit,
         bold: !!e.bold,
         invert: !!e.invert,
+        color: (typeof e.color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(e.color.trim())) ? e.color.trim() : "",
         align: VALID_ALIGN[e.align] ? e.align : "center",
         valign: VALID_VALIGN[e.valign] ? e.valign : "middle",
         showText: e.showText === undefined ? true : !!e.showText,
         barcodeType: VALID_BARCODE[e.barcodeType] ? e.barcodeType : "code128",
         qrEcc: VALID_ECC[e.qrEcc] ? e.qrEcc : "M",
         src: src,
+        srcKey: (e.type === "image" && typeof e.srcKey === "string" && e.srcKey.trim()) ? e.srcKey.trim() : "",
         shape: VALID_SHAPES[e.shape] ? e.shape : "rect",
         strokeWidth: r2(clamp(strokeWidth, 0.1, 5)),
         fill: e.fill === "solid" ? "solid" : "none",
@@ -640,6 +642,306 @@
     }
   }
 
+  /* ================= 裁剪与去白底辅助 ================= */
+  function stripWhiteFromRGBA(data, width, height, opts) {
+    if (!data || !width || !height) return data;
+    var threshold = (opts && opts.threshold != null) ? opts.threshold : 240;
+    var mode = (opts && opts.mode) || "edge";
+    var total = width * height;
+    if (mode === "all") {
+      for (var i = 0; i < total; i++) {
+        var o = i * 4;
+        if (data[o + 3] > 0 && data[o] >= threshold && data[o + 1] >= threshold && data[o + 2] >= threshold) {
+          data[o + 3] = 0;
+        }
+      }
+      return data;
+    }
+
+    var visited = new Uint8Array(total);
+    var queue = new Int32Array(total);
+    var head = 0, tail = 0;
+    function isWhiteOrTrans(idx) {
+      var o = idx * 4;
+      if (data[o + 3] <= 12) return true;
+      return data[o] >= threshold && data[o + 1] >= threshold && data[o + 2] >= threshold;
+    }
+    function tryPush(idx) {
+      if (visited[idx]) return;
+      if (!isWhiteOrTrans(idx)) return;
+      visited[idx] = 1;
+      queue[tail++] = idx;
+    }
+    for (var x = 0; x < width; x++) {
+      tryPush(x);
+      tryPush((height - 1) * width + x);
+    }
+    for (var y = 1; y < height - 1; y++) {
+      tryPush(y * width);
+      tryPush(y * width + width - 1);
+    }
+    while (head < tail) {
+      var cur = queue[head++];
+      var o2 = cur * 4;
+      if (data[o2 + 3] > 0 && data[o2] >= threshold && data[o2 + 1] >= threshold && data[o2 + 2] >= threshold) {
+        data[o2 + 3] = 0;
+      }
+      var cx = cur % width;
+      var cy = (cur - cx) / width;
+      if (cx > 0) tryPush(cur - 1);
+      if (cx + 1 < width) tryPush(cur + 1);
+      if (cy > 0) tryPush(cur - width);
+      if (cy + 1 < height) tryPush(cur + width);
+    }
+    return data;
+  }
+
+  function computeContentBounds(data, width, height, whiteThreshold, padPx) {
+    if (!data || !width || !height) return { x: 0, y: 0, w: width || 0, h: height || 0, empty: true };
+    var wt = whiteThreshold != null ? whiteThreshold : 245;
+    var minX = width, minY = height, maxX = -1, maxY = -1;
+    for (var y = 0; y < height; y++) {
+      var rowOff = y * width;
+      for (var x = 0; x < width; x++) {
+        var o = (rowOff + x) * 4;
+        if (data[o + 3] > 12 && (data[o] < wt || data[o + 1] < wt || data[o + 2] < wt)) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < minX || maxY < minY) {
+      return { x: 0, y: 0, w: width, h: height, empty: true };
+    }
+    var pad = padPx != null ? Math.max(0, Math.round(padPx)) : Math.max(4, Math.round(Math.min(width, height) * 0.015));
+    var x1 = Math.max(0, minX - pad);
+    var y1 = Math.max(0, minY - pad);
+    var x2 = Math.min(width, maxX + 1 + pad);
+    var y2 = Math.min(height, maxY + 1 + pad);
+    return { x: x1, y: y1, w: Math.max(1, x2 - x1), h: Math.max(1, y2 - y1), empty: false };
+  }
+
+  function normalizeCropNorm(norm, minSize) {
+    var m = minSize != null ? clamp(minSize, 0.005, 0.5) : 0.02;
+    var w = clamp(Number(norm && norm.w) || 1, m, 1);
+    var h = clamp(Number(norm && norm.h) || 1, m, 1);
+    var x = clamp(Number(norm && norm.x) || 0, 0, 1 - w);
+    var y = clamp(Number(norm && norm.y) || 0, 0, 1 - h);
+    return { x: x, y: y, w: w, h: h };
+  }
+
+  function cropPhysicalMm(pageWmm, pageHmm, norm) {
+    var c = normalizeCropNorm(norm, 0.01);
+    return {
+      w: r2(clamp((Number(pageWmm) || 50) * c.w, 10, 200)),
+      h: r2(clamp((Number(pageHmm) || 30) * c.h, 10, 200))
+    };
+  }
+
+  function mergePdfTextItems(rawItems) {
+    var list = (rawItems || []).filter(function (it) {
+      return it && String(it.str || "").trim();
+    }).map(function (it) {
+      return {
+        str: String(it.str).replace(/\s+$/, ""),
+        xMm: Number(it.xMm) || 0,
+        yMm: Number(it.yMm) || 0,
+        wMm: Math.max(0.5, Number(it.wMm) || 2),
+        hMm: Math.max(1.5, Number(it.hMm) || 2.8),
+        fontPt: clamp(Number(it.fontPt) || 8, 4, 72),
+        bold: !!it.bold,
+        fontFamily: VALID_FONTS[it.fontFamily] ? it.fontFamily : "sans",
+        color: it.color || ""
+      };
+    });
+    list.sort(function (a, b) {
+      if (Math.abs(a.yMm - b.yMm) > Math.max(0.7, Math.min(a.hMm, b.hMm) * 0.45)) return a.yMm - b.yMm;
+      return a.xMm - b.xMm;
+    });
+    var merged = [];
+    for (var i = 0; i < list.length; i++) {
+      var cur = list[i];
+      var prev = merged.length ? merged[merged.length - 1] : null;
+      if (prev &&
+        Math.abs(prev.yMm - cur.yMm) <= Math.max(0.8, Math.min(prev.hMm, cur.hMm) * 0.45) &&
+        prev.color === cur.color &&
+        Math.abs(prev.fontPt - cur.fontPt) <= 1.5 &&
+        cur.xMm - (prev.xMm + prev.wMm) >= -0.8 &&
+        cur.xMm - (prev.xMm + prev.wMm) <= Math.max(1.4, prev.fontPt * 0.45)) {
+        var gap = cur.xMm - (prev.xMm + prev.wMm);
+        var sep = (gap > prev.fontPt * 0.1 && !/\s$/.test(prev.str) && !/^\s/.test(cur.str)) ? " " : "";
+        prev.str = prev.str + sep + cur.str.replace(/^\s+/, "");
+        prev.wMm = Math.max(prev.wMm, (cur.xMm + cur.wMm) - prev.xMm);
+        prev.hMm = Math.max(prev.hMm, cur.hMm);
+        prev.bold = prev.bold || cur.bold;
+      } else {
+        merged.push(Object.assign({}, cur));
+      }
+    }
+    return merged;
+  }
+
+  function buildPdfElementsAndBatch(pages, cropNorm) {
+    if (!pages || !pages.length) return { labelW: 50, labelH: 30, textSpecs: [], batchCols: [], batchRows: [], bgSrcKey: "" };
+    var p0 = pages[0];
+    var c = normalizeCropNorm(cropNorm, 0.01);
+    var cropX = c.x * (p0.wMm || 50);
+    var cropY = c.y * (p0.hMm || 30);
+    var mm = cropPhysicalMm(p0.wMm, p0.hMm, c);
+
+    var pageTexts = pages.map(function (pg) {
+      var cw = pg.wMm || p0.wMm || 50;
+      var ch = pg.hMm || p0.hMm || 30;
+      var cx0 = c.x * cw, cy0 = c.y * ch, cx1 = cx0 + c.w * cw, cy1 = cy0 + c.h * ch;
+      var filtered = mergePdfTextItems(pg.items).filter(function (it) {
+        var mx = it.xMm + it.wMm / 2;
+        var my = it.yMm + it.hMm / 2;
+        return mx >= cx0 - 0.5 && mx <= cx1 + 0.5 && my >= cy0 - 0.5 && my <= cy1 + 0.5;
+      }).map(function (it) {
+        return Object.assign({}, it, {
+          xMm: r2(it.xMm - cx0),
+          yMm: r2(it.yMm - cy0)
+        });
+      });
+      return filtered;
+    });
+
+    var textSpecs = [];
+    var fieldCols = [];
+    var pageFieldMaps = pages.map(function () { return {}; });
+
+    if (pages.length === 1) {
+      pageTexts[0].forEach(function (it) {
+        var x = r2(clamp(it.xMm - 0.25, 0, Math.max(0, mm.w - 2)));
+        var h = r2(Math.max(2.3, it.hMm * 1.05, it.fontPt * 25.4 / 72 * 1.18));
+        var y = r2(clamp(it.yMm - (h - it.hMm) * 0.35, 0, Math.max(0, mm.h - h)));
+        var w = r2(clamp(it.wMm + 1.2, 3, Math.max(3, mm.w - x)));
+        textSpecs.push({
+          x: x, y: y, w: w, h: h,
+          text: it.str.trim(),
+          fontSize: r2(clamp(it.fontPt, 4, 72)),
+          fontFamily: it.fontFamily,
+          bold: !!it.bold,
+          color: it.color || "",
+          align: "left",
+          valign: "middle",
+          autoFit: true
+        });
+      });
+      return { labelW: mm.w, labelH: mm.h, textSpecs: textSpecs, batchCols: [], batchRows: [], bgSrcKey: "" };
+    }
+
+    var usedPerPage = pageTexts.map(function () { return {}; });
+    pageTexts[0].forEach(function (base) {
+      var group = [base];
+      for (var p = 1; p < pageTexts.length; p++) {
+        var bestIdx = -1, bestDist = 9999;
+        var baseRight = base.xMm + base.wMm;
+        for (var j = 0; j < pageTexts[p].length; j++) {
+          if (usedPerPage[p][j]) continue;
+          var cand = pageTexts[p][j];
+          if (Math.abs(cand.yMm - base.yMm) > Math.max(1.6, base.hMm * 0.7)) continue;
+          var dLeft = Math.abs(cand.xMm - base.xMm);
+          var dRight = Math.abs((cand.xMm + cand.wMm) - baseRight);
+          var dist = Math.min(dLeft, dRight);
+          if (dist <= 6 && dist < bestDist) {
+            bestDist = dist;
+            bestIdx = j;
+          }
+        }
+        if (bestIdx >= 0) {
+          usedPerPage[p][bestIdx] = true;
+          group.push(pageTexts[p][bestIdx]);
+        } else {
+          group.push(null);
+        }
+      }
+
+      var vals = group.map(function (g) { return g ? g.str.trim() : ""; });
+      var allSame = vals.every(function (v) { return v === vals[0]; });
+      var minX = Math.min.apply(null, group.filter(Boolean).map(function (g) { return g.xMm; }));
+      var maxRight = Math.max.apply(null, group.filter(Boolean).map(function (g) { return g.xMm + g.wMm; }));
+      var maxW = Math.max(3, maxRight - minX);
+      var rightAligned = group.filter(Boolean).length > 1 && group.filter(Boolean).every(function (g) {
+        return Math.abs((g.xMm + g.wMm) - (base.xMm + base.wMm)) <= 0.8;
+      }) && group.filter(Boolean).some(function (g) {
+        return Math.abs(g.xMm - base.xMm) > 0.6;
+      });
+
+      var colText = vals[0];
+      if (!allSame) {
+        var colName = "字段" + (fieldCols.length + 1);
+        fieldCols.push(colName);
+        colText = "{" + colName + "}";
+        for (var k = 0; k < pages.length; k++) {
+          pageFieldMaps[k][colName] = vals[k];
+        }
+      }
+      var x = r2(clamp(minX - 0.3, 0, Math.max(0, mm.w - 2)));
+      var h = r2(Math.max(2.3, base.hMm * 1.05, base.fontPt * 25.4 / 72 * 1.18));
+      var y = r2(clamp(base.yMm - (h - base.hMm) * 0.35, 0, Math.max(0, mm.h - h)));
+      var w = r2(clamp(maxW + 1.4, 3, Math.max(3, mm.w - x)));
+      textSpecs.push({
+        x: x, y: y, w: w, h: h,
+        text: colText,
+        fontSize: r2(clamp(base.fontPt, 4, 72)),
+        fontFamily: base.fontFamily,
+        bold: !!base.bold,
+        color: base.color || "",
+        align: rightAligned ? "right" : "left",
+        valign: "middle",
+        autoFit: true
+      });
+    });
+
+    var batchCols = ["页码"].concat(fieldCols).concat(["数量"]);
+    var batchRows = pages.map(function (pg, idx) {
+      var row = { "页码": "第 " + (idx + 1) + " 页", "数量": "1", _pdfImg: pg.bgDataUrl || "" };
+      fieldCols.forEach(function (col) {
+        row[col] = pageFieldMaps[idx][col] != null ? pageFieldMaps[idx][col] : "";
+      });
+      return row;
+    });
+    return {
+      labelW: mm.w,
+      labelH: mm.h,
+      textSpecs: textSpecs,
+      batchCols: batchCols,
+      batchRows: batchRows,
+      bgSrcKey: "_pdfImg"
+    };
+  }
+
+  function matchElementsByText(elements, query, row, allRows) {
+    var q = String(query == null ? "" : query).trim().toLowerCase();
+    if (!q) return [];
+    var matchedIds = [];
+    (elements || []).forEach(function (el) {
+      if (!el || el.type === "image" || el.type === "shape") return;
+      var raw = String(el.text || "").toLowerCase();
+      if (raw.indexOf(q) >= 0) {
+        matchedIds.push(el.id);
+        return;
+      }
+      var bound = row ? bindText(el.text, row).toLowerCase() : "";
+      if (bound && bound.indexOf(q) >= 0) {
+        matchedIds.push(el.id);
+        return;
+      }
+      if (allRows && allRows.length && /\{[^}]+\}/.test(el.text || "")) {
+        for (var i = 0; i < allRows.length; i++) {
+          if (bindText(el.text, allRows[i]).toLowerCase().indexOf(q) >= 0) {
+            matchedIds.push(el.id);
+            return;
+          }
+        }
+      }
+    });
+    return matchedIds;
+  }
+
   return {
     MAX_ROW_QTY: MAX_ROW_QTY,
     MAX_BATCH_LABELS: MAX_BATCH_LABELS,
@@ -671,6 +973,13 @@
     parseDelimitedRows: parseDelimitedRows,
     detectDelimiter: detectDelimiter,
     parsePastedData: parsePastedData,
-    decodeTextBuffer: decodeTextBuffer
+    decodeTextBuffer: decodeTextBuffer,
+    stripWhiteFromRGBA: stripWhiteFromRGBA,
+    computeContentBounds: computeContentBounds,
+    normalizeCropNorm: normalizeCropNorm,
+    cropPhysicalMm: cropPhysicalMm,
+    mergePdfTextItems: mergePdfTextItems,
+    buildPdfElementsAndBatch: buildPdfElementsAndBatch,
+    matchElementsByText: matchElementsByText
   };
 });

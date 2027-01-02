@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('labelApp', {
   openTemplate: () => ipcRenderer.invoke('open-template'),
   openDataFile: () => ipcRenderer.invoke('open-data-file'),
   openImage: () => ipcRenderer.invoke('open-image'),
+  openPdf: () => ipcRenderer.invoke('open-pdf'),
   listPrinters: () => ipcRenderer.invoke('list-printers'),
   printSilent: (opts) => ipcRenderer.invoke('print-silent', opts),
   printDialog: (opts) => ipcRenderer.invoke('print-dialog', opts),
