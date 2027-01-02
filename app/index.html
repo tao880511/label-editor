@@ -233,6 +233,7 @@
         <div class="prop-grid" id="imageProps" hidden>
           <button type="button" id="btnCropImage" class="span-2">✂️ 裁剪图片 / PDF</button>
           <button type="button" id="btnStripImageBg" class="span-2">✨ 去白底（白底变透明）</button>
+          <button type="button" id="btnCrispImage" class="span-2" title="按 203 DPI 对齐点阵并转为纯黑白 1-bit，解决热敏打印发虚/灰边糊字">⚡ 热敏黑白锐化（对齐203DPI防糊）</button>
         </div>
         <div class="btn-row">
           <button id="btnBringFront">置顶</button>
@@ -301,6 +302,13 @@
       <button id="btnCropAutoTrim" title="自动检测内容边缘并裁掉多余白边">✂️ 自动去白边</button>
       <button id="btnCropReset">↺ 重置全区</button>
       <label class="check" title="将白色背景转为透明，叠加文字或网格时不遮挡"><input id="cropTransparentBg" type="checkbox" checked> 去白底（透明背景）</label>
+      <label id="cropPrinterDpiWrap" title="按热敏打印头物理点阵生成纯黑白位图，消除非整数倍缩放与抗锯齿灰边导致的发糊">点阵
+        <select id="cropTargetDpi">
+          <option value="203" selected>203 DPI 锐化（GK888t等热敏）</option>
+          <option value="300">300 DPI 锐化（高清热敏/激光）</option>
+          <option value="0">原图平滑（照片/彩色图）</option>
+        </select>
+      </label>
       <label class="check" id="cropSplitTextWrap" hidden title="拆出 PDF 中的每行文字，导入后支持点击修改、搜索与一键删除"><input id="cropSplitText" type="checkbox" checked> 拆分为可编辑文字</label>
       <label class="check" id="cropKeepAspectWrap" hidden><input id="cropSyncSize" type="checkbox" checked> 同步更新元素宽高</label>
       <span id="cropSizeLabel" class="hint"></span>

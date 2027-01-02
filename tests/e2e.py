@@ -412,8 +412,83 @@ def run():
         assert ddl_doc["elements"][1]["autoFit"] is True and '27"' in ddl_doc["elements"][1]["text"]
         assert ddl_doc["elements"][2]["align"] == "right" and ddl_doc["elements"][2]["text"] == "Made in China"
 
+        # 21. PDF crisp 203 DPI mode + image btnCrispImage produce zero gray/alpha-fringe pixels and img.crisp
+        page.evaluate("""(b64) => {
+          const bin = atob(b64), u8 = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+          const dt = new DataTransfer();
+          dt.items.add(new File([u8], "crisp-box.pdf", { type: "application/pdf" }));
+          window.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        }""", pdf_b64)
+        page.wait_for_selector("#cropModal:not([hidden])", timeout=10000)
+        assert page.locator("#cropTargetDpi").input_value() == "203"
+        page.click("#btnCropAutoTrim")
+        page.click("#btnPdfApplyCanvas")
+        page.wait_for_selector("#cropModal[hidden]", state="attached", timeout=10000)
+        crisp_stats = page.evaluate("""async () => {
+          const doc = window._labelApp.getDoc();
+          const imgEl = doc.elements.find(e => e.type === "image");
+          const im = new Image();
+          await new Promise(r => { im.onload = r; im.src = imgEl.src; });
+          const cv = document.createElement("canvas");
+          cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+          const ctx = cv.getContext("2d");
+          ctx.drawImage(im, 0, 0);
+          const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+          let grayOrSemiAlpha = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            const a = d[i + 3];
+            const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+            if (a !== 0 && !(a === 255 && (lum <= 2 || lum >= 253))) grayOrSemiAlpha++;
+          }
+          return {
+            crisp: imgEl.crisp,
+            hasDomCrispClass: !!document.querySelector("#labelCanvas .el-image-inner img.crisp"),
+            px: [cv.width, cv.height],
+            effDpi: +(cv.width / (imgEl.w / 25.4)).toFixed(1),
+            grayOrSemiAlpha
+          };
+        }""")
+        assert crisp_stats["crisp"] is True and crisp_stats["hasDomCrispClass"] is True
+        assert 195 <= crisp_stats["effDpi"] <= 212, f"Expected ~203 DPI bitmap, got {crisp_stats}"
+        assert crisp_stats["grayOrSemiAlpha"] == 0, f"Expected 0 gray/semi-alpha pixels, got {crisp_stats}"
+
+        # Also test #btnCrispImage on a dropped fuzzy anti-aliased PNG image
+        page.evaluate("""() => {
+          const cv = document.createElement("canvas");
+          cv.width = 400; cv.height = 120;
+          const ctx = cv.getContext("2d");
+          ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, 400, 120);
+          ctx.fillStyle = "#666"; ctx.font = "bold 40px sans-serif";
+          ctx.fillText("CARTON", 20, 75);
+          const dt = new DataTransfer();
+          cv.toBlob(b => {
+            dt.items.add(new File([b], "fuzzy.png", { type: "image/png" }));
+            window.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+          });
+        }""")
+        page.wait_for_timeout(150)
+        page.click("#btnCrispImage")
+        page.wait_for_timeout(150)
+        sh_res = page.evaluate("""async () => {
+          const el = window._labelApp.getDoc().elements.slice(-1)[0];
+          const im = new Image();
+          await new Promise(r => { im.onload = r; im.src = el.src; });
+          const cv = document.createElement("canvas");
+          cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+          const ctx = cv.getContext("2d");
+          ctx.drawImage(im, 0, 0);
+          const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+          let gray = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            if (d[i+3] !== 0 && !(d[i+3] === 255 && (d[i] === 0 || d[i] === 255))) gray++;
+          }
+          return { crisp: el.crisp, gray };
+        }""")
+        assert sh_res["crisp"] is True and sh_res["gray"] == 0, f"Unexpected crisp button result: {sh_res}"
+
         assert not errors, f"Runtime errors detected: {errors}"
-        print("E2E OK: 8 PDF pages, single-line font height, transparent SVG, image crop, 2-page PDF drop/search/delete, DLabel .ddl import, 0 errors!")
+        print("E2E OK: 8 PDF pages, single-line font height, transparent SVG, image crop, 2-page PDF drop/search/delete, DLabel .ddl import, 203 DPI crisp print, 0 errors!")
         browser.close()
 
 

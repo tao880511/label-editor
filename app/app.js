@@ -182,7 +182,8 @@
       inner = '<div class="el-qrcode-inner">' + C.qrSVG(text, el.qrEcc) + "</div>";
     } else if (el.type === "image") {
       var imgSrc = (row && el.srcKey && row[el.srcKey]) ? row[el.srcKey] : el.src;
-      inner = '<div class="el-image-inner">' + (imgSrc ? '<img src="' + esc(imgSrc) + '" alt="">' : '<div class="hint">图片</div>') + "</div>";
+      var crispCls = el.crisp ? ' class="crisp"' : "";
+      inner = '<div class="el-image-inner">' + (imgSrc ? '<img' + crispCls + ' src="' + esc(imgSrc) + '" alt="">' : '<div class="hint">图片</div>') + "</div>";
     } else if (el.type === "shape") {
       var sw = el.strokeWidth != null ? el.strokeWidth : 0.4;
       var borderCss = forPrint ? (sw + "mm") : (Math.max(1, sw * scaleMmToPx) + "px");
@@ -1820,6 +1821,39 @@
     return cv.toDataURL("image/png");
   }
 
+  async function crispDataUrlForBox(src, wMm, hMm, targetDpi) {
+    var img = await loadImageEl(src);
+    var sw = img.naturalWidth || img.width || 100;
+    var sh = img.naturalHeight || img.height || 100;
+    var probe = document.createElement("canvas");
+    probe.width = sw;
+    probe.height = sh;
+    var pctx = probe.getContext("2d");
+    pctx.drawImage(img, 0, 0);
+    var pd = pctx.getImageData(0, 0, sw, sh).data;
+    var hasAlpha = false;
+    for (var i = 3; i < pd.length; i += 4) {
+      if (pd[i] < 245) { hasAlpha = true; break; }
+    }
+    var box = C.targetBitmapPx(wMm, hMm, targetDpi || 203, 4800);
+    var fit = Math.min(box.w / Math.max(1, sw), box.h / Math.max(1, sh));
+    var dw = Math.max(1, Math.round(sw * fit));
+    var dh = Math.max(1, Math.round(sh * fit));
+    var cv = document.createElement("canvas");
+    cv.width = dw;
+    cv.height = dh;
+    var ctx = cv.getContext("2d");
+    if (!hasAlpha) {
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, dw, dh);
+    }
+    ctx.drawImage(probe, 0, 0, dw, dh);
+    var out = ctx.getImageData(0, 0, dw, dh);
+    C.binarizeMonoRGBA(out.data, dw, dh, { threshold: 150, transparentBg: hasAlpha });
+    ctx.putImageData(out, 0, 0);
+    return cv.toDataURL("image/png");
+  }
+
   function cropCanvasRegion(srcCanvas, norm, transparentBg, forceStripWhite) {
     var c = C.normalizeCropNorm(norm, 0.01);
     var sw = srcCanvas.width, sh = srcCanvas.height;
@@ -1854,8 +1888,8 @@
     var vp1 = page.getViewport({ scale: 1 });
     var wMm = vp1.width * ptToMm;
     var hMm = vp1.height * ptToMm;
-    var maxSidePx = (opts && opts.maxSidePx) || 2400;
-    var reqScale = ((opts && opts.dpi) || 300) / 72;
+    var maxSidePx = (opts && opts.maxSidePx) || 4800;
+    var reqScale = ((opts && opts.dpi) || 203) / 72;
     var scale = Math.min(reqScale, maxSidePx / Math.max(1, vp1.width, vp1.height));
     var vp = page.getViewport({ scale: scale });
 
@@ -1886,6 +1920,11 @@
 
     if (transparentBg && checkCornerOpaqueWhite(cv)) {
       stripCanvasWhiteBg(cv);
+    }
+    if (opts && opts.crispMono) {
+      var monoData = realCtx.getImageData(0, 0, cv.width, cv.height);
+      C.binarizeMonoRGBA(monoData.data, cv.width, cv.height, { threshold: 150, transparentBg: transparentBg });
+      realCtx.putImageData(monoData, 0, 0);
     }
 
     var items = [];
@@ -1968,17 +2007,20 @@
   async function refreshCropPreview() {
     if (!cropState) return;
     var transparentBg = $("cropTransparentBg").checked;
+    var dpiChoice = parseInt($("cropTargetDpi").value, 10) || 0;
+    var crispMono = dpiChoice > 0;
     var pvCanvas = $("cropPreviewCanvas");
     var maxW = Math.max(360, ($("cropViewport").clientWidth || 780) - 64);
     var maxH = Math.max(240, ($("cropViewport").clientHeight || 420) - 48);
 
     if (cropState.mode === "pdf") {
       var art = await renderPdfPageArtifacts(cropState.pdfDoc, cropState.pageNum, {
-        dpi: 216,
+        dpi: dpiChoice > 0 ? dpiChoice : 216,
         maxSidePx: 1400,
         hideText: false,
         transparentBg: transparentBg,
-        extractText: false
+        extractText: false,
+        crispMono: crispMono
       });
       cropState.pageWmm = art.wMm;
       cropState.pageHmm = art.hMm;
@@ -1988,7 +2030,9 @@
       var dh = Math.max(60, Math.round(art.canvas.height * sc));
       pvCanvas.width = dw;
       pvCanvas.height = dh;
-      pvCanvas.getContext("2d").drawImage(art.canvas, 0, 0, dw, dh);
+      var pvCtx = pvCanvas.getContext("2d");
+      pvCtx.imageSmoothingEnabled = !crispMono;
+      pvCtx.drawImage(art.canvas, 0, 0, dw, dh);
       $("cropModalMeta").textContent = cropState.fileName + " · 共 " + cropState.numPages + " 页 · 原尺寸 " + art.wMm + "×" + art.hMm + "mm";
       $("cropPageLabel").textContent = "第 " + cropState.pageNum + " / " + cropState.numPages + " 页";
       $("btnCropPrevPage").disabled = cropState.pageNum <= 1;
@@ -2000,13 +2044,20 @@
       var fctx = full.getContext("2d");
       fctx.drawImage(cropState.imgEl, 0, 0);
       if (transparentBg) stripCanvasWhiteBg(full);
+      if (crispMono) {
+        var fData = fctx.getImageData(0, 0, full.width, full.height);
+        C.binarizeMonoRGBA(fData.data, full.width, full.height, { threshold: 150, transparentBg: transparentBg });
+        fctx.putImageData(fData, 0, 0);
+      }
       cropState.previewSrcCanvas = full;
       var sc2 = Math.min(maxW / full.width, maxH / full.height, 2);
       var dw2 = Math.max(80, Math.round(full.width * sc2));
       var dh2 = Math.max(60, Math.round(full.height * sc2));
       pvCanvas.width = dw2;
       pvCanvas.height = dh2;
-      pvCanvas.getContext("2d").drawImage(full, 0, 0, dw2, dh2);
+      var pvCtx2 = pvCanvas.getContext("2d");
+      pvCtx2.imageSmoothingEnabled = !crispMono;
+      pvCtx2.drawImage(full, 0, 0, dw2, dh2);
     }
     updateCropBoxUI();
   }
@@ -2043,12 +2094,13 @@
       $("cropPdfActions").hidden = false;
       $("cropImageActions").hidden = true;
       $("cropTransparentBg").checked = true;
+      $("cropTargetDpi").value = "203";
       $("btnPdfApplyCanvas").textContent = pdfDoc.numPages > 1
         ? ("适配标签尺寸并批量导入（" + pdfDoc.numPages + " 页）")
         : "适配标签尺寸并导入";
       $("cropFootHint").textContent = pdfDoc.numPages > 1
-        ? "提示：可先点「✂️ 自动去白边」或框选裁剪，全部页将按同一区域拆分文字并可批量打印"
-        : "提示：拆分文字后可在画布点击任意文字直接修改、搜索并一键删除";
+        ? "提示：默认按 203 DPI 热敏点阵纯黑白锐化防糊；可先「✂️ 自动去白边」再批量导入"
+        : "提示：默认按 203 DPI 热敏点阵锐化，拆出文字后支持修改、搜索与一键删除";
       $("cropModal").hidden = false;
       await refreshCropPreview();
       status("已打开 PDF 预览（共 " + pdfDoc.numPages + " 页），可裁剪或直接导入");
@@ -2081,7 +2133,8 @@
       $("cropPdfActions").hidden = true;
       $("cropImageActions").hidden = false;
       $("cropTransparentBg").checked = false;
-      $("cropFootHint").textContent = "拖拽蓝色框或边角调整裁剪区，支持一键自动去白边和去白底";
+      $("cropTargetDpi").value = el.crisp ? "203" : "0";
+      $("cropFootHint").textContent = "拖拽蓝色框或边角调整裁剪区，支持一键去白边、去白底与热敏点阵锐化";
       $("cropModal").hidden = false;
       await refreshCropPreview();
     } catch (err) {
@@ -2110,6 +2163,7 @@
     }
   };
   $("cropTransparentBg").onchange = function () { refreshCropPreview(); };
+  $("cropTargetDpi").onchange = function () { refreshCropPreview(); };
   $("btnCropReset").onclick = function () {
     if (!cropState) return;
     cropState.norm = { x: 0, y: 0, w: 1, h: 1 };
@@ -2196,6 +2250,9 @@
     var norm = C.normalizeCropNorm(cropState.norm, 0.02);
     var transparentBg = $("cropTransparentBg").checked;
     var splitText = $("cropSplitText").checked;
+    var dpiChoice = parseInt($("cropTargetDpi").value, 10) || 0;
+    var crispMono = dpiChoice > 0;
+    var targetDpi = crispMono ? dpiChoice : 300;
     var fileName = cropState.fileName;
     var totalPages = pdfDoc.numPages;
 
@@ -2209,11 +2266,12 @@
     for (var i = 0; i < count; i++) {
       var pNum = mode === "overlay" ? cropState.pageNum : (i + 1);
       var art = await renderPdfPageArtifacts(pdfDoc, pNum, {
-        dpi: 300,
-        maxSidePx: 2400,
+        dpi: targetDpi,
+        maxSidePx: 4800,
         hideText: splitText,
         transparentBg: transparentBg,
-        extractText: splitText
+        extractText: splitText,
+        crispMono: crispMono
       });
       var croppedCv = cropCanvasRegion(art.canvas, norm, transparentBg, false);
       rendered.push({
@@ -2255,7 +2313,8 @@
             y: r2(oy + (gb.y / r0.croppedCv.height) * mm.h),
             w: r2((gb.w / r0.croppedCv.width) * mm.w),
             h: r2((gb.h / r0.croppedCv.height) * mm.h),
-            src: subCv.toDataURL("image/png")
+            src: subCv.toDataURL("image/png"),
+            crisp: crispMono
           });
           doc.elements.push(bgEl);
           selectedId = bgEl.id;
@@ -2266,17 +2325,19 @@
           selectedId = tEl.id;
         });
       } else {
-        var fullArt = hasText
-          ? await renderPdfPageArtifacts(pdfDoc, rendered[0].pageNum, { dpi: 300, maxSidePx: 2400, hideText: false, transparentBg: transparentBg, extractText: false })
+        var overlayDpi = crispMono ? Math.max(72, Math.min(400, Math.round(targetDpi * fitScale))) : 300;
+        var needReRender = hasText || (crispMono && fitScale < 0.98);
+        var fullArt = needReRender
+          ? await renderPdfPageArtifacts(pdfDoc, rendered[0].pageNum, { dpi: overlayDpi, maxSidePx: 4800, hideText: false, transparentBg: transparentBg, extractText: false, crispMono: crispMono })
           : null;
         var flatCv = fullArt ? cropCanvasRegion(fullArt.canvas, norm, transparentBg, false) : rendered[0].croppedCv;
-        var imgEl = newEl("image", { x: ox, y: oy, w: insW, h: insH, src: flatCv.toDataURL("image/png") });
+        var imgEl = newEl("image", { x: ox, y: oy, w: insW, h: insH, src: flatCv.toDataURL("image/png"), crisp: crispMono });
         doc.elements.push(imgEl);
         selectedId = imgEl.id;
       }
       closeCropModal();
       render();
-      status("已贴入 PDF 内容（" + insW + "×" + insH + "mm）");
+      status("已贴入 PDF 内容（" + insW + "×" + insH + "mm，" + (crispMono ? dpiChoice + "DPI 锐化" : "原图平滑") + "）");
       return;
     }
 
@@ -2309,19 +2370,21 @@
             y: r2((gb1.y / pSingle.croppedCv.height) * mm.h),
             w: r2((gb1.w / pSingle.croppedCv.width) * mm.w),
             h: r2((gb1.h / pSingle.croppedCv.height) * mm.h),
-            src: subCv1.toDataURL("image/png")
+            src: subCv1.toDataURL("image/png"),
+            crisp: crispMono
           }));
         }
         decomp.textSpecs.forEach(function (spec) {
           doc.elements.push(newEl("text", spec));
         });
       } else {
-        doc.elements.push(newEl("image", { x: 0, y: 0, w: mm.w, h: mm.h, src: rendered[0].bgDataUrl }));
+        doc.elements.push(newEl("image", { x: 0, y: 0, w: mm.w, h: mm.h, src: rendered[0].bgDataUrl, crisp: crispMono }));
       }
       closeCropModal();
       render();
       setTimeout(function () { $("zoomFit").click(); }, 20);
       status("已导入 PDF「" + fileName + "」（" + mm.w + "×" + mm.h + "mm，" +
+        (crispMono ? dpiChoice + "DPI 锐化 · " : "") +
         (hasText ? ("已拆出 " + decomp.textSpecs.length + " 处可编辑文字，可修改或搜索一键删除") : "整页图像") + "）");
       return;
     }
@@ -2332,7 +2395,7 @@
       norm: Object.assign({}, norm)
     };
     $("dataText").value = "";
-    doc.elements.push(newEl("image", { x: 0, y: 0, w: mm.w, h: mm.h, src: rendered[0].bgDataUrl, srcKey: "_pdfImg" }));
+    doc.elements.push(newEl("image", { x: 0, y: 0, w: mm.w, h: mm.h, src: rendered[0].bgDataUrl, srcKey: "_pdfImg", crisp: crispMono }));
     if (hasText) {
       decomp.textSpecs.forEach(function (spec) {
         doc.elements.push(newEl("text", spec));
@@ -2349,25 +2412,32 @@
     closeCropModal();
     render();
     setTimeout(function () { $("zoomFit").click(); }, 20);
-    status("已导入 " + count + " 页 PDF（" + mm.w + "×" + mm.h + "mm，" + doc.label.cols + "排），支持逐行编辑、搜索文字与一键删除");
+    status("已导入 " + count + " 页 PDF（" + mm.w + "×" + mm.h + "mm，" + doc.label.cols + "排，" +
+      (crispMono ? dpiChoice + "DPI 热敏锐化" : "原图平滑") + "），支持逐行编辑、搜索文字与一键删除");
   }
 
   $("btnPdfApplyCanvas").onclick = function () { finalizePdfImport("apply"); };
   $("btnPdfInsertOverlay").onclick = function () { finalizePdfImport("overlay"); };
 
-  $("btnCropConfirm").onclick = function () {
+  $("btnCropConfirm").onclick = async function () {
     if (!cropState || cropState.mode !== "image") return;
     var el = doc.elements.find(function (e) { return e.id === cropState.targetElId; });
     if (!el) return closeCropModal();
     var c = C.normalizeCropNorm(cropState.norm, 0.02);
+    var dpiChoice = parseInt($("cropTargetDpi").value, 10) || 0;
+    var newW = $("cropSyncSize").checked ? r2(Math.max(2, el.w * c.w)) : el.w;
+    var newH = $("cropSyncSize").checked ? r2(Math.max(2, el.h * c.h)) : el.h;
     var srcCv = document.createElement("canvas");
     srcCv.width = cropState.fullW;
     srcCv.height = cropState.fullH;
     srcCv.getContext("2d").drawImage(cropState.imgEl, 0, 0);
     var outCv = cropCanvasRegion(srcCv, c, $("cropTransparentBg").checked, $("cropTransparentBg").checked);
+    var rawUrl = outCv.toDataURL("image/png");
+    var finalUrl = dpiChoice > 0 ? await crispDataUrlForBox(rawUrl, newW, newH, dpiChoice) : rawUrl;
     pushHistory();
-    el.src = outCv.toDataURL("image/png");
+    el.src = finalUrl;
     el.srcKey = "";
+    el.crisp = dpiChoice > 0;
     if ($("cropSyncSize").checked) {
       if (!el.rotate) {
         el.x = r2(el.x + el.w * c.x);
@@ -2377,12 +2447,12 @@
         el.x = r2(oldCx - (el.w * c.w) / 2);
         el.y = r2(oldCy - (el.h * c.h) / 2);
       }
-      el.w = r2(Math.max(2, el.w * c.w));
-      el.h = r2(Math.max(2, el.h * c.h));
+      el.w = newW;
+      el.h = newH;
     }
     closeCropModal();
     render();
-    status("已完成图片裁剪（" + r2(el.w) + "×" + r2(el.h) + "mm，按 Ctrl+Z 可撤销）");
+    status("已完成图片裁剪（" + r2(el.w) + "×" + r2(el.h) + "mm" + (dpiChoice > 0 ? "，" + dpiChoice + "DPI 锐化" : "") + "，按 Ctrl+Z 可撤销）");
   };
 
   $("btnCropImage").onclick = function () {
@@ -2411,6 +2481,27 @@
       status("已去除图片白底（透明背景）");
     } catch (err) {
       alert("去白底失败：" + err.message);
+    }
+  };
+
+  $("btnCrispImage").onclick = async function () {
+    var el = selected();
+    if (!el || el.type !== "image" || !el.src) return;
+    try {
+      pushHistory();
+      el.src = await crispDataUrlForBox(el.src, el.w, el.h, 203);
+      el.crisp = true;
+      if (el.srcKey && dataRows.length) {
+        for (var i = 0; i < dataRows.length; i++) {
+          if (dataRows[i][el.srcKey]) {
+            dataRows[i][el.srcKey] = await crispDataUrlForBox(dataRows[i][el.srcKey], el.w, el.h, 203);
+          }
+        }
+      }
+      render();
+      status("已完成 203 DPI 热敏黑白锐化（对齐点阵消除灰边糊印，Ctrl+Z 可撤销）");
+    } catch (err) {
+      alert("热敏黑白锐化失败：" + err.message);
     }
   };
 

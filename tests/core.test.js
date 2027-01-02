@@ -333,3 +333,52 @@ test("parseDLabelXML converts DLabel XML fields, entities, z-order, fallback, an
   assert.ok(noPaperErr.error);
 });
 
+test("binarizeMonoRGBA and targetBitmapPx eliminate gray aliasing and align to thermal printer DPI", () => {
+  // Pixels: [transparent, faint fringe a=50 black, strong edge a=180 black, opaque white, gray=180, gray=80]
+  const rgba = new Uint8ClampedArray([
+    0, 0, 0, 0,
+    0, 0, 0, 50,
+    0, 0, 0, 180,
+    255, 255, 255, 255,
+    180, 180, 180, 255,
+    80, 80, 80, 255
+  ]);
+  const copyTrans = new Uint8ClampedArray(rgba);
+  core.binarizeMonoRGBA(copyTrans, 6, 1, { threshold: 150, transparentBg: true });
+  assert.deepEqual(Array.from(copyTrans), [
+    0, 0, 0, 0,       // alpha=0 preserved
+    0, 0, 0, 0,       // effLum=205 > 150 -> transparent
+    0, 0, 0, 255,     // effLum=75 <= 150 -> solid black
+    255, 255, 255, 255, // enclosed pure opaque white preserved
+    0, 0, 0, 0,       // light gray fringe -> transparent
+    0, 0, 0, 255      // dark gray -> solid black
+  ]);
+
+  const copyOpaque = new Uint8ClampedArray(rgba);
+  core.binarizeMonoRGBA(copyOpaque, 6, 1, { threshold: 150, transparentBg: false });
+  assert.deepEqual(Array.from(copyOpaque), [
+    0, 0, 0, 0,
+    255, 255, 255, 255,
+    0, 0, 0, 255,
+    255, 255, 255, 255,
+    255, 255, 255, 255,
+    0, 0, 0, 255
+  ]);
+
+  const box203 = core.targetBitmapPx(100, 100, 203, 4800);
+  assert.equal(box203.w, 799);
+  assert.equal(box203.h, 799);
+  assert.equal(box203.dpi, 203);
+
+  const capped = core.targetBitmapPx(500, 500, 300, 2400);
+  assert.equal(capped.w, 2400);
+
+  const norm = core.validateAndNormalizeTemplate({
+    label: { w: 100, h: 80, cols: 1, colGap: 2, rowGap: 2, offsetX: 0, offsetY: 0, copies: 1, color: false },
+    elements: [{ id: "el1", type: "image", x: 0, y: 0, w: 100, h: 80, src: "data:image/png;base64,AAA", crisp: true }]
+  });
+  assert.equal(norm.error, null);
+  assert.equal(norm.doc.elements[0].crisp, true);
+});
+
+
