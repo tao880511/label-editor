@@ -31,6 +31,7 @@
       barcodeType: "code128",
       qrEcc: "M",
       src: "",
+      srcKey: "",
       shape: "rect",
       strokeWidth: type === "table" ? 0.3 : 0.4,
       fill: "none",
@@ -159,10 +160,11 @@
       var justify = el.align === "left" ? "flex-start" : el.align === "right" ? "flex-end" : "center";
       var alignItems = el.valign === "top" ? "flex-start" : el.valign === "bottom" ? "flex-end" : "center";
       var origin = el.align === "left" ? "left center" : el.align === "right" ? "right center" : "center center";
+      var colorCss = (!el.invert && el.color) ? (";color:" + esc(el.color)) : "";
       inner = '<div class="el-text-inner' + (el.autoFit ? " autofit" : "") + (el.invert ? " invert" : "") +
         '" style="font-size:' + (fit.size * fs) + "pt;font-family:" + fontFamilyOf(el) +
         ";text-align:" + el.align + ";font-weight:" + (el.bold ? "700" : "400") +
-        ";justify-content:" + justify + ";align-items:" + alignItems + '">' +
+        ";justify-content:" + justify + ";align-items:" + alignItems + colorCss + '">' +
         '<span style="transform:scaleX(' + fit.scaleX + ");transform-origin:" + origin + '">' +
         esc(fit.text) + "</span></div>";
     } else if (el.type === "barcode") {
@@ -179,7 +181,8 @@
     } else if (el.type === "qrcode") {
       inner = '<div class="el-qrcode-inner">' + C.qrSVG(text, el.qrEcc) + "</div>";
     } else if (el.type === "image") {
-      inner = '<div class="el-image-inner">' + (el.src ? '<img src="' + esc(el.src) + '" alt="">' : '<div class="hint">图片</div>') + "</div>";
+      var imgSrc = (row && el.srcKey && row[el.srcKey]) ? row[el.srcKey] : el.src;
+      inner = '<div class="el-image-inner">' + (imgSrc ? '<img src="' + esc(imgSrc) + '" alt="">' : '<div class="hint">图片</div>') + "</div>";
     } else if (el.type === "shape") {
       var sw = el.strokeWidth != null ? el.strokeWidth : 0.4;
       var borderCss = forPrint ? (sw + "mm") : (Math.max(1, sw * scaleMmToPx) + "px");
@@ -250,6 +253,12 @@
     g.innerHTML = html;
   }
 
+  function currentMatchedIds() {
+    var input = $("textSearchInput");
+    var q = input ? input.value : "";
+    return C.matchElementsByText(doc.elements, q, currentRowObj(), dataRows);
+  }
+
   function render() {
     var L = doc.label, canvas = $("labelCanvas");
     canvas.style.width = L.w * zoom + "px";
@@ -258,9 +267,16 @@
     renderGrid();
 
     var row = currentRowObj();
+    var matchedIds = currentMatchedIds();
+    var matchedMap = {};
+    matchedIds.forEach(function (id) { matchedMap[id] = true; });
+
     doc.elements.forEach(function (el) {
       var d = document.createElement("div");
-      d.className = "el el-" + el.type + (el.id === selectedId ? " selected" : "") + (el.locked ? " locked" : "");
+      d.className = "el el-" + el.type +
+        (el.id === selectedId ? " selected" : "") +
+        (el.locked ? " locked" : "") +
+        (matchedMap[el.id] ? " search-hit" : "");
       d.dataset.id = el.id;
       d.style.left = el.x * zoom + "px";
       d.style.top = el.y * zoom + "px";
@@ -284,7 +300,7 @@
 
     syncLabelPanel();
     syncPropPanel();
-    renderLayers();
+    renderLayers(matchedIds, matchedMap);
     drawRulers();
     if (dataRows.length) refreshDataInfo();
     $("zoomLabel").textContent = Math.round(zoom / (96 / 25.4) * 100) + "%";
@@ -292,7 +308,23 @@
   }
 
   var TYPE_NAMES = { text: "文本", barcode: "条码", qrcode: "二维码", image: "图片", shape: "图形", table: "表格" };
-  function renderLayers() {
+  function renderLayers(matchedIds, matchedMap) {
+    if (!matchedIds) {
+      matchedIds = currentMatchedIds();
+      matchedMap = {};
+      matchedIds.forEach(function (id) { matchedMap[id] = true; });
+    }
+    var searchVal = $("textSearchInput") ? $("textSearchInput").value.trim() : "";
+    var actions = $("textSearchActions");
+    if (actions) {
+      actions.hidden = !searchVal;
+      if (searchVal) {
+        $("textSearchStatus").textContent = matchedIds.length ? ("匹配 " + matchedIds.length + " 处") : "无匹配文字";
+        $("btnNextMatch").disabled = !matchedIds.length;
+        $("btnDeleteMatched").disabled = !matchedIds.length;
+      }
+    }
+
     var ul = $("layerList"); ul.innerHTML = "";
     var row = currentRowObj();
     doc.elements.slice().reverse().forEach(function (el) {
@@ -301,16 +333,32 @@
         ? ({ rect: "矩形", round: "圆角矩形", ellipse: "椭圆", line: "横线", vline: "竖线" }[el.shape] || "图形")
         : (el.type === "image" ? "图片" : (bindText(el.text, row).slice(0, 16) || "(空)"));
       var nameSpan = document.createElement("span");
+      nameSpan.className = "layer-label";
       nameSpan.textContent = TYPE_NAMES[el.type] + "：" + labelText;
-      nameSpan.style.overflow = "hidden";
-      nameSpan.style.textOverflow = "ellipsis";
       li.appendChild(nameSpan);
       if (el.locked) {
         var lockSpan = document.createElement("span");
         lockSpan.textContent = "🔒";
         li.appendChild(lockSpan);
       }
-      if (el.id === selectedId) li.className = "active";
+      var delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "layer-del";
+      delBtn.title = "一键删除此元素";
+      delBtn.textContent = "✕";
+      delBtn.onclick = function (ev) {
+        ev.stopPropagation();
+        if (el.locked) return status("元素已锁定，先解锁再删除");
+        pushHistory();
+        doc.elements = doc.elements.filter(function (item) { return item.id !== el.id; });
+        if (selectedId === el.id) selectedId = null;
+        render();
+        status("已删除：" + TYPE_NAMES[el.type] + "（Ctrl+Z 可恢复）");
+      };
+      li.appendChild(delBtn);
+
+      if (el.id === selectedId) li.classList.add("active");
+      if (matchedMap[el.id]) li.classList.add("search-hit");
       li.onclick = function () { selectedId = el.id; render(); };
       ul.appendChild(li);
     });
@@ -430,6 +478,8 @@
       $("elStrokeW").value = el.strokeWidth != null ? el.strokeWidth : (el.type === "table" ? 0.3 : 0.4);
       $("elFill").value = el.fill || "none";
     }
+
+    $("imageProps").hidden = el.type !== "image";
 
     $("btnToggleLock").textContent = el.locked ? "解锁" : "锁定";
     $("btnToggleLock").classList.toggle("active", !!el.locked);
@@ -612,6 +662,7 @@
   var lastNudgeTime = 0;
   window.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape") {
+      if (!$("cropModal").hidden) { closeCropModal(); return; }
       if (!$("previewModal").hidden) { closePreview(); return; }
       if (!$("excelDrawer").hidden) { $("excelDrawer").hidden = true; drawRulers(); return; }
       if (selectedId) { selectedId = null; render(); return; }
@@ -621,7 +672,13 @@
     var ctrl = ev.ctrlKey || ev.metaKey;
 
     if (ctrl && ev.key.toLowerCase() === "s") { ev.preventDefault(); saveTemplate(); return; }
-    if (ctrl && ev.key.toLowerCase() === "p") { ev.preventDefault(); printLabels(false, "silent"); return; }
+    if (ctrl && ev.key.toLowerCase() === "p") { ev.preventDefault(); printLabels(isPdfPageBatch(), "silent"); return; }
+    if (ctrl && ev.key.toLowerCase() === "f") {
+      ev.preventDefault();
+      var sInp = $("textSearchInput");
+      if (sInp) { sInp.focus(); sInp.select(); }
+      return;
+    }
 
     /* 在输入框内保留原生 Ctrl+Z / Ctrl+Y / Ctrl+C / Ctrl+V */
     if (typing) return;
@@ -808,8 +865,8 @@
   $("btnCopy").onclick = function () { var el = selected(); if (el) { clipboard = JSON.parse(JSON.stringify(el)); status("已复制元素"); } else status("先选中一个元素"); };
   $("btnPaste").onclick = pasteEl;
   $("btnDelete").onclick = deleteEl;
-  $("btnPrint").onclick = function () { printLabels(false, "silent"); };
-  $("btnPrintDialog").onclick = function () { openPrintPreview(false); };
+  $("btnPrint").onclick = function () { printLabels(isPdfPageBatch(), "silent"); };
+  $("btnPrintDialog").onclick = function () { openPrintPreview(isPdfPageBatch()); };
   $("btnLabelSettings").onclick = function () {
     $("moreSettings").open = true;
     $("labelW").focus(); $("labelW").select();
@@ -1007,20 +1064,23 @@
       var r = await window.labelApp.openTemplate();
       if (r.canceled) return;
       if (r.error) return alert("打开失败：" + r.error);
+      if (r.ext === "pdf" && r.base64) {
+        var name = (r.filePath || "标签.pdf").split(/[\\/]/).pop();
+        return openPdfCropModal(b64ToUint8(r.base64), name);
+      }
       content = r.content;
     } else {
       var input = $("fileFallback");
-      input.accept = ".json"; input.value = "";
-      content = await new Promise(function (resolve) {
-        input.onchange = function () {
-          var f = input.files[0]; if (!f) return resolve(null);
-          var reader = new FileReader();
-          reader.onload = function () { resolve(reader.result); };
-          reader.readAsText(f);
-        };
+      input.accept = ".json,.pdf"; input.value = "";
+      var file = await new Promise(function (resolve) {
+        input.onchange = function () { resolve(input.files[0] || null); };
         input.click();
       });
-      if (!content) return;
+      if (!file) return;
+      if ((file.name || "").toLowerCase().endsWith(".pdf")) {
+        return openPdfCropModal(new Uint8Array(await file.arrayBuffer()), file.name);
+      }
+      content = await file.text();
     }
     try {
       loadTemplateContent(content);
@@ -1028,6 +1088,24 @@
       var reason = e instanceof SyntaxError ? "JSON 语法格式错误" : (e && e.message ? e.message : "不是有效的标签模板 JSON");
       alert("打开模板失败：" + reason);
     }
+  };
+
+  $("btnPdfSide").onclick = async function () {
+    if (window.labelApp && window.labelApp.openPdf) {
+      var r = await window.labelApp.openPdf();
+      if (r.canceled) return;
+      if (r.error) return alert("导入 PDF 失败：" + r.error);
+      var name = (r.filePath || "标签.pdf").split(/[\\/]/).pop();
+      return openPdfCropModal(b64ToUint8(r.base64), name);
+    }
+    var input = $("fileFallback");
+    input.accept = ".pdf"; input.value = "";
+    var file = await new Promise(function (resolve) {
+      input.onchange = function () { resolve(input.files[0] || null); };
+      input.click();
+    });
+    if (!file) return;
+    openPdfCropModal(new Uint8Array(await file.arrayBuffer()), file.name);
   };
 
   /* ================= 批量数据（Excel / CSV / GBK / 粘贴） ================= */
@@ -1321,6 +1399,10 @@
           $("excelDrawer").hidden = false;
           setTimeout(drawRulers, 20);
         } catch (err) { alert("读取数据失败：" + err.message); }
+      });
+    } else if (ext === "pdf") {
+      file.arrayBuffer().then(function (ab) {
+        openPdfCropModal(new Uint8Array(ab), name);
       });
     } else if (["png", "jpg", "jpeg", "gif", "bmp", "webp", "svg"].indexOf(ext) >= 0) {
       var reader = new FileReader();
@@ -1641,6 +1723,685 @@
   $("btnPrintBatch").onclick = function () { printLabels(true, "silent"); };
   $("btnPrintBatchDialog").onclick = function () { openPrintPreview(true); };
 
+  /* ================= PDF 导入 / 交互裁剪 / 去白底 / 搜索删改 ================= */
+  function b64ToUint8(b64) {
+    var bin = atob(b64), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function InlineCMapFactory() {}
+  InlineCMapFactory.prototype.fetch = function (params) {
+    var name = params && params.name;
+    var map = window.__PDF_CMAPS__ || {};
+    var b64 = map[name];
+    if (!b64) return Promise.reject(new Error("Missing CMap: " + name));
+    return Promise.resolve({ cMapData: b64ToUint8(b64), compressionType: 1 });
+  };
+
+  function isPdfPageBatch() {
+    return dataRows.length > 1 &&
+      dataRows.every(function (r) { return !!(r && r._pdfImg); }) &&
+      doc.elements.some(function (e) { return e.type === "image" && e.srcKey === "_pdfImg"; });
+  }
+
+  function loadImageEl(src) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () { resolve(img); };
+      img.onerror = function () { reject(new Error("图片加载失败")); };
+      img.src = src;
+    });
+  }
+
+  function stripCanvasWhiteBg(cv) {
+    var ctx = cv.getContext("2d");
+    var imgData = ctx.getImageData(0, 0, cv.width, cv.height);
+    C.stripWhiteFromRGBA(imgData.data, cv.width, cv.height, { threshold: 240, mode: "edge" });
+    ctx.putImageData(imgData, 0, 0);
+    return cv;
+  }
+
+  async function stripWhiteFromDataUrl(src) {
+    var img = await loadImageEl(src);
+    var cv = document.createElement("canvas");
+    cv.width = img.naturalWidth || img.width;
+    cv.height = img.naturalHeight || img.height;
+    var ctx = cv.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    stripCanvasWhiteBg(cv);
+    return cv.toDataURL("image/png");
+  }
+
+  function cropCanvasRegion(srcCanvas, norm, transparentBg, forceStripWhite) {
+    var c = C.normalizeCropNorm(norm, 0.01);
+    var sw = srcCanvas.width, sh = srcCanvas.height;
+    var sx = Math.max(0, Math.round(c.x * sw));
+    var sy = Math.max(0, Math.round(c.y * sh));
+    var cw = Math.max(1, Math.min(sw - sx, Math.round(c.w * sw)));
+    var ch = Math.max(1, Math.min(sh - sy, Math.round(c.h * sh)));
+    var out = document.createElement("canvas");
+    out.width = cw;
+    out.height = ch;
+    var ctx = out.getContext("2d");
+    if (!transparentBg) {
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, cw, ch);
+    }
+    ctx.drawImage(srcCanvas, sx, sy, cw, ch, 0, 0, cw, ch);
+    if (transparentBg && forceStripWhite) {
+      stripCanvasWhiteBg(out);
+    }
+    return out;
+  }
+
+  function checkCornerOpaqueWhite(cv) {
+    var ctx = cv.getContext("2d");
+    var d = ctx.getImageData(0, 0, Math.min(4, cv.width), Math.min(4, cv.height)).data;
+    return d[3] > 220 && d[0] >= 242 && d[1] >= 242 && d[2] >= 242;
+  }
+
+  async function renderPdfPageArtifacts(pdfDoc, pageNum, opts) {
+    var page = await pdfDoc.getPage(pageNum);
+    var ptToMm = 25.4 / 72;
+    var vp1 = page.getViewport({ scale: 1 });
+    var wMm = vp1.width * ptToMm;
+    var hMm = vp1.height * ptToMm;
+    var maxSidePx = (opts && opts.maxSidePx) || 2400;
+    var reqScale = ((opts && opts.dpi) || 300) / 72;
+    var scale = Math.min(reqScale, maxSidePx / Math.max(1, vp1.width, vp1.height));
+    var vp = page.getViewport({ scale: scale });
+
+    var cv = document.createElement("canvas");
+    cv.width = Math.max(1, Math.round(vp.width));
+    cv.height = Math.max(1, Math.round(vp.height));
+    var realCtx = cv.getContext("2d");
+    var transparentBg = opts ? !!opts.transparentBg : true;
+    if (!transparentBg) {
+      realCtx.fillStyle = "#fff";
+      realCtx.fillRect(0, 0, cv.width, cv.height);
+    }
+    var renderCtx = realCtx;
+    if (opts && opts.hideText) {
+      renderCtx = new Proxy(realCtx, {
+        get: function (target, prop) {
+          if (prop === "fillText" || prop === "strokeText") return function () {};
+          var val = target[prop];
+          return typeof val === "function" ? val.bind(target) : val;
+        },
+        set: function (target, prop, val) {
+          target[prop] = val;
+          return true;
+        }
+      });
+    }
+    await page.render({ canvasContext: renderCtx, viewport: vp, background: "rgba(0,0,0,0)" }).promise;
+
+    if (transparentBg && checkCornerOpaqueWhite(cv)) {
+      stripCanvasWhiteBg(cv);
+    }
+
+    var items = [];
+    if (opts && opts.extractText) {
+      var tc = await page.getTextContent();
+      var pxScale = cv.width / Math.max(1, wMm);
+      var bgImgData = realCtx.getImageData(0, 0, cv.width, cv.height).data;
+      function sampleDarkAt(xMm, yMm) {
+        var px = Math.max(0, Math.min(cv.width - 1, Math.round(xMm * pxScale)));
+        var py = Math.max(0, Math.min(cv.height - 1, Math.round(yMm * pxScale)));
+        var o = (py * cv.width + px) * 4;
+        return bgImgData[o + 3] > 128 && (bgImgData[o] + bgImgData[o + 1] + bgImgData[o + 2]) / 3 < 95;
+      }
+      tc.items.forEach(function (it) {
+        if (!it || !it.str || !it.str.trim()) return;
+        var tx = pdfjsLib.Util.transform(vp1.transform, it.transform);
+        var fontH = Math.hypot(tx[2], tx[3]);
+        var xMm = tx[4] * ptToMm;
+        var yMm = (tx[5] - fontH * 0.85) * ptToMm;
+        var wMmItem = Math.max(0.5, (it.width || 0) * ptToMm);
+        var hMmItem = Math.max(1.5, Math.max(it.height || fontH, fontH) * ptToMm);
+        var realFontName = "";
+        try {
+          if (page.commonObjs && page.commonObjs.has(it.fontName)) {
+            realFontName = (page.commonObjs.get(it.fontName).name || "");
+          }
+        } catch (_e) {}
+        var isBold = /bold|black|heavy/i.test(realFontName);
+        var ff = /courier|mono|consolas/i.test(realFontName) ? "mono" : "sans";
+        var cy = yMm + hMmItem * 0.5;
+        var darkHits = [0.25, 0.5, 0.75].filter(function (f) { return sampleDarkAt(xMm + wMmItem * f, cy); }).length;
+        items.push({
+          str: it.str,
+          xMm: r2(xMm),
+          yMm: r2(yMm),
+          wMm: r2(wMmItem),
+          hMm: r2(hMmItem),
+          fontPt: Math.max(4, Math.round(fontH * 0.9 * 10) / 10),
+          bold: isBold,
+          fontFamily: ff,
+          color: darkHits >= 2 ? "#ffffff" : ""
+        });
+      });
+    }
+
+    return {
+      pageNum: pageNum,
+      wMm: r2(wMm),
+      hMm: r2(hMm),
+      canvas: cv,
+      items: items
+    };
+  }
+
+  var cropState = null;
+  var cropDrag = null;
+  var lastPdfImport = null;
+
+  function updateCropBoxUI() {
+    if (!cropState) return;
+    var c = C.normalizeCropNorm(cropState.norm, 0.02);
+    cropState.norm = c;
+    var box = $("cropBox");
+    box.style.left = (c.x * 100) + "%";
+    box.style.top = (c.y * 100) + "%";
+    box.style.width = (c.w * 100) + "%";
+    box.style.height = (c.h * 100) + "%";
+    if (cropState.mode === "pdf") {
+      var mm = C.cropPhysicalMm(cropState.pageWmm, cropState.pageHmm, c);
+      $("cropSizeLabel").textContent = "裁剪后：" + mm.w + " × " + mm.h + " mm";
+    } else {
+      var pw = Math.max(1, Math.round(cropState.fullW * c.w));
+      var ph = Math.max(1, Math.round(cropState.fullH * c.h));
+      var el = doc.elements.find(function (e) { return e.id === cropState.targetElId; });
+      var mmTxt = el ? ("（约 " + r2(el.w * c.w) + " × " + r2(el.h * c.h) + " mm）") : "";
+      $("cropSizeLabel").textContent = "选区：" + pw + " × " + ph + " px" + mmTxt;
+    }
+  }
+
+  async function refreshCropPreview() {
+    if (!cropState) return;
+    var transparentBg = $("cropTransparentBg").checked;
+    var pvCanvas = $("cropPreviewCanvas");
+    var maxW = Math.max(360, ($("cropViewport").clientWidth || 780) - 64);
+    var maxH = Math.max(240, ($("cropViewport").clientHeight || 420) - 48);
+
+    if (cropState.mode === "pdf") {
+      var art = await renderPdfPageArtifacts(cropState.pdfDoc, cropState.pageNum, {
+        dpi: 216,
+        maxSidePx: 1400,
+        hideText: false,
+        transparentBg: transparentBg,
+        extractText: false
+      });
+      cropState.pageWmm = art.wMm;
+      cropState.pageHmm = art.hMm;
+      cropState.previewSrcCanvas = art.canvas;
+      var sc = Math.min(maxW / art.canvas.width, maxH / art.canvas.height, 1.5);
+      var dw = Math.max(80, Math.round(art.canvas.width * sc));
+      var dh = Math.max(60, Math.round(art.canvas.height * sc));
+      pvCanvas.width = dw;
+      pvCanvas.height = dh;
+      pvCanvas.getContext("2d").drawImage(art.canvas, 0, 0, dw, dh);
+      $("cropModalMeta").textContent = cropState.fileName + " · 共 " + cropState.numPages + " 页 · 原尺寸 " + art.wMm + "×" + art.hMm + "mm";
+      $("cropPageLabel").textContent = "第 " + cropState.pageNum + " / " + cropState.numPages + " 页";
+      $("btnCropPrevPage").disabled = cropState.pageNum <= 1;
+      $("btnCropNextPage").disabled = cropState.pageNum >= cropState.numPages;
+    } else {
+      var full = document.createElement("canvas");
+      full.width = cropState.fullW;
+      full.height = cropState.fullH;
+      var fctx = full.getContext("2d");
+      fctx.drawImage(cropState.imgEl, 0, 0);
+      if (transparentBg) stripCanvasWhiteBg(full);
+      cropState.previewSrcCanvas = full;
+      var sc2 = Math.min(maxW / full.width, maxH / full.height, 2);
+      var dw2 = Math.max(80, Math.round(full.width * sc2));
+      var dh2 = Math.max(60, Math.round(full.height * sc2));
+      pvCanvas.width = dw2;
+      pvCanvas.height = dh2;
+      pvCanvas.getContext("2d").drawImage(full, 0, 0, dw2, dh2);
+    }
+    updateCropBoxUI();
+  }
+
+  async function openPdfCropModal(uint8Bytes, fileName, presetNorm) {
+    if (!window.pdfjsLib) return alert("PDF 解析组件未加载，请检查 app/vendor/pdf.min.js");
+    try {
+      status("正在读取 PDF：" + (fileName || "标签.pdf") + "…");
+      var copy = new Uint8Array(uint8Bytes);
+      var pdfDoc = await pdfjsLib.getDocument({
+        data: copy,
+        CMapReaderFactory: InlineCMapFactory,
+        disableWorker: true,
+        disableFontFace: false,
+        useSystemFonts: true,
+        verbosity: 0
+      }).promise;
+      cropState = {
+        mode: "pdf",
+        fileName: fileName || "标签.pdf",
+        pdfBytes: new Uint8Array(uint8Bytes),
+        pdfDoc: pdfDoc,
+        numPages: pdfDoc.numPages,
+        pageNum: 1,
+        pageWmm: 50,
+        pageHmm: 30,
+        norm: presetNorm ? Object.assign({}, presetNorm) : { x: 0, y: 0, w: 1, h: 1 }
+      };
+      $("cropModalTitle").textContent = "📑 PDF 标签导入与裁剪";
+      $("pdfPageControls").hidden = pdfDoc.numPages <= 1;
+      $("cropSplitTextWrap").hidden = false;
+      $("cropSplitText").checked = true;
+      $("cropKeepAspectWrap").hidden = true;
+      $("cropPdfActions").hidden = false;
+      $("cropImageActions").hidden = true;
+      $("cropTransparentBg").checked = true;
+      $("btnPdfApplyCanvas").textContent = pdfDoc.numPages > 1
+        ? ("适配标签尺寸并批量导入（" + pdfDoc.numPages + " 页）")
+        : "适配标签尺寸并导入";
+      $("cropFootHint").textContent = pdfDoc.numPages > 1
+        ? "提示：可先点「✂️ 自动去白边」或框选裁剪，全部页将按同一区域拆分文字并可批量打印"
+        : "提示：拆分文字后可在画布点击任意文字直接修改、搜索并一键删除";
+      $("cropModal").hidden = false;
+      await refreshCropPreview();
+      status("已打开 PDF 预览（共 " + pdfDoc.numPages + " 页），可裁剪或直接导入");
+    } catch (err) {
+      alert("打开 PDF 失败：" + (err && err.message ? err.message : String(err)));
+      status("打开 PDF 失败");
+    }
+  }
+
+  async function openImageCropModal(el) {
+    if (!el || !el.src) return status("当前图片没有可裁剪内容");
+    try {
+      var imgEl = await loadImageEl(el.src);
+      var w = imgEl.naturalWidth || imgEl.width || 100;
+      var h = imgEl.naturalHeight || imgEl.height || 100;
+      cropState = {
+        mode: "image",
+        targetElId: el.id,
+        imgEl: imgEl,
+        fullW: w,
+        fullH: h,
+        norm: { x: 0, y: 0, w: 1, h: 1 }
+      };
+      $("cropModalTitle").textContent = "✂️ 裁剪画布图片";
+      $("cropModalMeta").textContent = "原图 " + w + "×" + h + " px · 画布元素 " + r2(el.w) + "×" + r2(el.h) + " mm";
+      $("pdfPageControls").hidden = true;
+      $("cropSplitTextWrap").hidden = true;
+      $("cropKeepAspectWrap").hidden = false;
+      $("cropSyncSize").checked = true;
+      $("cropPdfActions").hidden = true;
+      $("cropImageActions").hidden = false;
+      $("cropTransparentBg").checked = false;
+      $("cropFootHint").textContent = "拖拽蓝色框或边角调整裁剪区，支持一键自动去白边和去白底";
+      $("cropModal").hidden = false;
+      await refreshCropPreview();
+    } catch (err) {
+      alert("加载图片失败：" + err.message);
+    }
+  }
+
+  function closeCropModal() {
+    $("cropModal").hidden = true;
+    cropDrag = null;
+    cropState = null;
+  }
+
+  $("btnCloseCrop").onclick = closeCropModal;
+  $("btnCropCancel").onclick = closeCropModal;
+  $("btnCropPrevPage").onclick = function () {
+    if (cropState && cropState.mode === "pdf" && cropState.pageNum > 1) {
+      cropState.pageNum--;
+      refreshCropPreview();
+    }
+  };
+  $("btnCropNextPage").onclick = function () {
+    if (cropState && cropState.mode === "pdf" && cropState.pageNum < cropState.numPages) {
+      cropState.pageNum++;
+      refreshCropPreview();
+    }
+  };
+  $("cropTransparentBg").onchange = function () { refreshCropPreview(); };
+  $("btnCropReset").onclick = function () {
+    if (!cropState) return;
+    cropState.norm = { x: 0, y: 0, w: 1, h: 1 };
+    updateCropBoxUI();
+  };
+  $("btnCropAutoTrim").onclick = function () {
+    if (!cropState || !cropState.previewSrcCanvas) return;
+    var cv = cropState.previewSrcCanvas;
+    var imgData = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
+    var b = C.computeContentBounds(imgData, cv.width, cv.height, 245);
+    if (b.empty) return status("未检测到非空白内容");
+    cropState.norm = C.normalizeCropNorm({
+      x: b.x / cv.width,
+      y: b.y / cv.height,
+      w: b.w / cv.width,
+      h: b.h / cv.height
+    }, 0.03);
+    updateCropBoxUI();
+    status("已自动框选内容区域（去除多余白边）");
+  };
+
+  $("cropStage").addEventListener("mousedown", function (ev) {
+    if (!cropState) return;
+    var stage = $("cropStage").getBoundingClientRect();
+    if (!stage.width || !stage.height) return;
+    var hEl = ev.target.closest("[data-crop-h]");
+    var inBox = !!ev.target.closest("#cropBox");
+    var px = clamp((ev.clientX - stage.left) / stage.width, 0, 1);
+    var py = clamp((ev.clientY - stage.top) / stage.height, 0, 1);
+    ev.preventDefault();
+    cropDrag = {
+      kind: hEl ? "resize" : (inBox ? "move" : "draw"),
+      handle: hEl ? hEl.dataset.cropH : "",
+      startNx: px,
+      startNy: py,
+      orig: Object.assign({}, cropState.norm),
+      stageW: stage.width,
+      stageH: stage.height
+    };
+  });
+
+  window.addEventListener("mousemove", function (ev) {
+    if (!cropDrag || !cropState) return;
+    var stage = $("cropStage").getBoundingClientRect();
+    var nx = clamp((ev.clientX - stage.left) / cropDrag.stageW, 0, 1);
+    var ny = clamp((ev.clientY - stage.top) / cropDrag.stageH, 0, 1);
+    var dx = nx - cropDrag.startNx, dy = ny - cropDrag.startNy;
+    var o = cropDrag.orig, minS = 0.03;
+
+    if (cropDrag.kind === "move") {
+      cropState.norm = {
+        x: clamp(o.x + dx, 0, 1 - o.w),
+        y: clamp(o.y + dy, 0, 1 - o.h),
+        w: o.w,
+        h: o.h
+      };
+    } else if (cropDrag.kind === "draw") {
+      var x1 = Math.min(cropDrag.startNx, nx), x2 = Math.max(cropDrag.startNx, nx);
+      var y1 = Math.min(cropDrag.startNy, ny), y2 = Math.max(cropDrag.startNy, ny);
+      cropState.norm = {
+        x: x1, y: y1,
+        w: Math.max(minS, x2 - x1),
+        h: Math.max(minS, y2 - y1)
+      };
+    } else {
+      var h = cropDrag.handle;
+      var l = o.x, t = o.y, r = o.x + o.w, b = o.y + o.h;
+      if (h.indexOf("w") >= 0) l = clamp(o.x + dx, 0, r - minS);
+      if (h.indexOf("e") >= 0) r = clamp(o.x + o.w + dx, l + minS, 1);
+      if (h.indexOf("n") >= 0) t = clamp(o.y + dy, 0, b - minS);
+      if (h.indexOf("s") >= 0) b = clamp(o.y + o.h + dy, t + minS, 1);
+      cropState.norm = { x: l, y: t, w: r - l, h: b - t };
+    }
+    updateCropBoxUI();
+  });
+
+  window.addEventListener("mouseup", function () {
+    cropDrag = null;
+  });
+
+  async function finalizePdfImport(mode) {
+    if (!cropState || cropState.mode !== "pdf") return;
+    var pdfDoc = cropState.pdfDoc;
+    var norm = C.normalizeCropNorm(cropState.norm, 0.02);
+    var transparentBg = $("cropTransparentBg").checked;
+    var splitText = $("cropSplitText").checked;
+    var fileName = cropState.fileName;
+    var totalPages = pdfDoc.numPages;
+
+    if (mode === "apply" && totalPages > 60) {
+      if (!confirm("该 PDF 共 " + totalPages + " 页，单次最多导入前 60 页以保证响应速度，是否继续？")) return;
+    }
+    var count = mode === "overlay" ? 1 : Math.min(totalPages, 60);
+    status("正在处理 PDF（共 " + count + " 页）…");
+
+    var rendered = [];
+    for (var i = 0; i < count; i++) {
+      var pNum = mode === "overlay" ? cropState.pageNum : (i + 1);
+      var art = await renderPdfPageArtifacts(pdfDoc, pNum, {
+        dpi: 300,
+        maxSidePx: 2400,
+        hideText: splitText,
+        transparentBg: transparentBg,
+        extractText: splitText
+      });
+      var croppedCv = cropCanvasRegion(art.canvas, norm, transparentBg, false);
+      rendered.push({
+        pageNum: pNum,
+        wMm: art.wMm,
+        hMm: art.hMm,
+        croppedCv: croppedCv,
+        bgDataUrl: croppedCv.toDataURL("image/png"),
+        items: art.items
+      });
+    }
+
+    var mm = C.cropPhysicalMm(rendered[0].wMm, rendered[0].hMm, norm);
+    var decomp = splitText ? C.buildPdfElementsAndBatch(rendered, norm) : null;
+    var hasText = !!(decomp && decomp.textSpecs.length > 0);
+
+    pushHistory();
+    if (mode === "overlay") {
+      var fitScale = (mm.w <= doc.label.w && mm.h <= doc.label.h)
+        ? 1
+        : Math.min((doc.label.w * 0.92) / mm.w, (doc.label.h * 0.92) / mm.h);
+      var insW = r2(mm.w * fitScale), insH = r2(mm.h * fitScale);
+      var ox = r2(Math.max(0, (doc.label.w - insW) / 2));
+      var oy = r2(Math.max(0, (doc.label.h - insH) / 2));
+
+      if (hasText && fitScale === 1) {
+        var r0 = rendered[0];
+        var gb = C.computeContentBounds(
+          r0.croppedCv.getContext("2d").getImageData(0, 0, r0.croppedCv.width, r0.croppedCv.height).data,
+          r0.croppedCv.width, r0.croppedCv.height, 245
+        );
+        if (!gb.empty) {
+          var subCv = cropCanvasRegion(r0.croppedCv, {
+            x: gb.x / r0.croppedCv.width, y: gb.y / r0.croppedCv.height,
+            w: gb.w / r0.croppedCv.width, h: gb.h / r0.croppedCv.height
+          }, transparentBg, false);
+          var bgEl = newEl("image", {
+            x: r2(ox + (gb.x / r0.croppedCv.width) * mm.w),
+            y: r2(oy + (gb.y / r0.croppedCv.height) * mm.h),
+            w: r2((gb.w / r0.croppedCv.width) * mm.w),
+            h: r2((gb.h / r0.croppedCv.height) * mm.h),
+            src: subCv.toDataURL("image/png")
+          });
+          doc.elements.push(bgEl);
+          selectedId = bgEl.id;
+        }
+        decomp.textSpecs.forEach(function (spec) {
+          var tEl = newEl("text", Object.assign({}, spec, { x: r2(ox + spec.x), y: r2(oy + spec.y) }));
+          doc.elements.push(tEl);
+          selectedId = tEl.id;
+        });
+      } else {
+        var fullArt = hasText
+          ? await renderPdfPageArtifacts(pdfDoc, rendered[0].pageNum, { dpi: 300, maxSidePx: 2400, hideText: false, transparentBg: transparentBg, extractText: false })
+          : null;
+        var flatCv = fullArt ? cropCanvasRegion(fullArt.canvas, norm, transparentBg, false) : rendered[0].croppedCv;
+        var imgEl = newEl("image", { x: ox, y: oy, w: insW, h: insH, src: flatCv.toDataURL("image/png") });
+        doc.elements.push(imgEl);
+        selectedId = imgEl.id;
+      }
+      closeCropModal();
+      render();
+      status("已贴入 PDF 内容（" + insW + "×" + insH + "mm）");
+      return;
+    }
+
+    var isLarge = mm.w > 65 || mm.h > 50;
+    doc.label.w = mm.w;
+    doc.label.h = mm.h;
+    doc.label.cols = isLarge ? 1 : (doc.label.cols || 2);
+    doc.elements = [];
+    selectedId = null;
+
+    if (count === 1) {
+      lastPdfImport = null;
+      if (dataRows.length && dataRows.every(function (r) { return !!(r && r._pdfImg); })) {
+        dataRows = []; dataCols = []; rowChecked = []; currentRow = 0;
+        $("excelDrawer").hidden = true;
+      }
+      if (hasText) {
+        var pSingle = rendered[0];
+        var gb1 = C.computeContentBounds(
+          pSingle.croppedCv.getContext("2d").getImageData(0, 0, pSingle.croppedCv.width, pSingle.croppedCv.height).data,
+          pSingle.croppedCv.width, pSingle.croppedCv.height, 245
+        );
+        if (!gb1.empty) {
+          var subCv1 = cropCanvasRegion(pSingle.croppedCv, {
+            x: gb1.x / pSingle.croppedCv.width, y: gb1.y / pSingle.croppedCv.height,
+            w: gb1.w / pSingle.croppedCv.width, h: gb1.h / pSingle.croppedCv.height
+          }, transparentBg, false);
+          doc.elements.push(newEl("image", {
+            x: r2((gb1.x / pSingle.croppedCv.width) * mm.w),
+            y: r2((gb1.y / pSingle.croppedCv.height) * mm.h),
+            w: r2((gb1.w / pSingle.croppedCv.width) * mm.w),
+            h: r2((gb1.h / pSingle.croppedCv.height) * mm.h),
+            src: subCv1.toDataURL("image/png")
+          }));
+        }
+        decomp.textSpecs.forEach(function (spec) {
+          doc.elements.push(newEl("text", spec));
+        });
+      } else {
+        doc.elements.push(newEl("image", { x: 0, y: 0, w: mm.w, h: mm.h, src: rendered[0].bgDataUrl }));
+      }
+      closeCropModal();
+      render();
+      setTimeout(function () { $("zoomFit").click(); }, 20);
+      status("已导入 PDF「" + fileName + "」（" + mm.w + "×" + mm.h + "mm，" +
+        (hasText ? ("已拆出 " + decomp.textSpecs.length + " 处可编辑文字，可修改或搜索一键删除") : "整页图像") + "）");
+      return;
+    }
+
+    lastPdfImport = {
+      bytes: new Uint8Array(cropState.pdfBytes),
+      name: fileName,
+      norm: Object.assign({}, norm)
+    };
+    $("dataText").value = "";
+    doc.elements.push(newEl("image", { x: 0, y: 0, w: mm.w, h: mm.h, src: rendered[0].bgDataUrl, srcKey: "_pdfImg" }));
+    if (hasText) {
+      decomp.textSpecs.forEach(function (spec) {
+        doc.elements.push(newEl("text", spec));
+      });
+      setData(decomp.batchCols, decomp.batchRows, fileName + "（" + count + " 页）");
+    } else {
+      var imgOnlyCols = ["页码", "数量"];
+      var imgOnlyRows = rendered.map(function (p) {
+        return { "页码": "第 " + p.pageNum + " 页", "数量": "1", _pdfImg: p.bgDataUrl };
+      });
+      setData(imgOnlyCols, imgOnlyRows, fileName + "（" + count + " 页）");
+    }
+    $("excelDrawer").hidden = false;
+    closeCropModal();
+    render();
+    setTimeout(function () { $("zoomFit").click(); }, 20);
+    status("已导入 " + count + " 页 PDF（" + mm.w + "×" + mm.h + "mm，" + doc.label.cols + "排），支持逐行编辑、搜索文字与一键删除");
+  }
+
+  $("btnPdfApplyCanvas").onclick = function () { finalizePdfImport("apply"); };
+  $("btnPdfInsertOverlay").onclick = function () { finalizePdfImport("overlay"); };
+
+  $("btnCropConfirm").onclick = function () {
+    if (!cropState || cropState.mode !== "image") return;
+    var el = doc.elements.find(function (e) { return e.id === cropState.targetElId; });
+    if (!el) return closeCropModal();
+    var c = C.normalizeCropNorm(cropState.norm, 0.02);
+    var srcCv = document.createElement("canvas");
+    srcCv.width = cropState.fullW;
+    srcCv.height = cropState.fullH;
+    srcCv.getContext("2d").drawImage(cropState.imgEl, 0, 0);
+    var outCv = cropCanvasRegion(srcCv, c, $("cropTransparentBg").checked, $("cropTransparentBg").checked);
+    pushHistory();
+    el.src = outCv.toDataURL("image/png");
+    el.srcKey = "";
+    if ($("cropSyncSize").checked) {
+      if (!el.rotate) {
+        el.x = r2(el.x + el.w * c.x);
+        el.y = r2(el.y + el.h * c.y);
+      } else {
+        var oldCx = el.x + el.w / 2, oldCy = el.y + el.h / 2;
+        el.x = r2(oldCx - (el.w * c.w) / 2);
+        el.y = r2(oldCy - (el.h * c.h) / 2);
+      }
+      el.w = r2(Math.max(2, el.w * c.w));
+      el.h = r2(Math.max(2, el.h * c.h));
+    }
+    closeCropModal();
+    render();
+    status("已完成图片裁剪（" + r2(el.w) + "×" + r2(el.h) + "mm，按 Ctrl+Z 可撤销）");
+  };
+
+  $("btnCropImage").onclick = function () {
+    var el = selected();
+    if (!el || el.type !== "image") return;
+    if (el.srcKey === "_pdfImg" && lastPdfImport) {
+      return openPdfCropModal(lastPdfImport.bytes, lastPdfImport.name, lastPdfImport.norm);
+    }
+    openImageCropModal(el);
+  };
+
+  $("btnStripImageBg").onclick = async function () {
+    var el = selected();
+    if (!el || el.type !== "image" || !el.src) return;
+    try {
+      pushHistory();
+      el.src = await stripWhiteFromDataUrl(el.src);
+      if (el.srcKey && dataRows.length) {
+        for (var i = 0; i < dataRows.length; i++) {
+          if (dataRows[i][el.srcKey]) {
+            dataRows[i][el.srcKey] = await stripWhiteFromDataUrl(dataRows[i][el.srcKey]);
+          }
+        }
+      }
+      render();
+      status("已去除图片白底（透明背景）");
+    } catch (err) {
+      alert("去白底失败：" + err.message);
+    }
+  };
+
+  /* ================= 搜索文字 & 一键删除 ================= */
+  var matchCycleIdx = 0;
+  $("textSearchInput").addEventListener("input", function () {
+    matchCycleIdx = 0;
+    render();
+  });
+
+  $("btnNextMatch").onclick = function () {
+    var ids = currentMatchedIds();
+    if (!ids.length) return status("未匹配到包含该文字的元素");
+    matchCycleIdx = matchCycleIdx % ids.length;
+    selectedId = ids[matchCycleIdx];
+    matchCycleIdx = (matchCycleIdx + 1) % ids.length;
+    render();
+    status("已选中第 " + (ids.indexOf(selectedId) + 1) + " / " + ids.length + " 处匹配元素，右侧可直接修改文字");
+  };
+
+  $("btnDeleteMatched").onclick = function () {
+    var ids = currentMatchedIds();
+    if (!ids.length) return status("没有可删除的匹配元素");
+    var idMap = {};
+    ids.forEach(function (id) { idMap[id] = true; });
+    var unlockedIds = doc.elements.filter(function (e) { return idMap[e.id] && !e.locked; }).map(function (e) { return e.id; });
+    if (!unlockedIds.length) return status("匹配元素均已锁定，请先解锁再删除");
+    var delMap = {};
+    unlockedIds.forEach(function (id) { delMap[id] = true; });
+    pushHistory();
+    doc.elements = doc.elements.filter(function (e) { return !delMap[e.id]; });
+    if (delMap[selectedId]) selectedId = null;
+    $("textSearchInput").value = "";
+    matchCycleIdx = 0;
+    render();
+    status("已一键删除 " + unlockedIds.length + " 个匹配文字（按 Ctrl+Z 可撤销）");
+  };
+
   /* ================= 初始化 ================= */
   function isOldDefaultTemplate(d) {
     if (!d.label || d.label.w !== 50 || d.label.h !== 30 || d.elements.length !== 4) return false;
@@ -1669,12 +2430,19 @@
     loadPrinters();
     setTimeout(function () { $("zoomFit").click(); }, 50);
     status(migrated ? "已自动升级为新排版 FNSKU 模板（大字版）；批量打印点上方「批量数据」"
-      : "就绪。默认亚马逊 FNSKU 模板，支持直接打印、排版预览与导出 PDF");
+      : "就绪。默认亚马逊 FNSKU 模板，支持直接打印、PDF 标签拖入、裁剪与导出 PDF");
   })();
 
   /* 暴露调试接口给自动化测试使用 */
   window._labelApp = {
     getDoc: function () { return doc; },
+    getDataRows: function () { return dataRows; },
+    setCurrentRow: function (idx) { currentRow = clamp(idx || 0, 0, Math.max(0, dataRows.length - 1)); renderDataTable(); render(); },
+    openPdfBytes: function (uint8OrB64, name, presetNorm) {
+      var bytes = typeof uint8OrB64 === "string" ? b64ToUint8(uint8OrB64) : uint8OrB64;
+      return openPdfCropModal(bytes, name || "test.pdf", presetNorm);
+    },
+    getCropState: function () { return cropState; },
     printLabels: printLabels,
     openPrintPreview: openPrintPreview,
     closePreview: closePreview,

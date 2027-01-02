@@ -287,8 +287,104 @@ def run():
         assert m2["spanW"] <= m2["divW"] + 0.5, f"Autofit overflowed after fontSize bump: {m2}"
         assert m2["spanH"] <= m2["fs"] * 1.45, f"Text wrapped after fontSize bump: {m2}"
 
+        # 18. Transparent barcode/QR SVGs (no white fill rect) + Search & one-click delete + Undo
+        page.click("#btnAmazon")
+        page.wait_for_timeout(120)
+        bc_html = page.locator(".el-barcode-svgwrap").first.inner_html()
+        assert 'fill="#fff"' not in bc_html and 'fill="#ffffff"' not in bc_html, f"Barcode still has white background: {bc_html}"
+        page.click('[data-add="qrcode"]')
+        qr_html = page.locator(".el-qrcode-inner").first.inner_html()
+        assert 'fill="#fff"' not in qr_html and 'fill="#ffffff"' not in qr_html, f"QR still has white background: {qr_html}"
+        page.keyboard.press("Delete")
+
+        el_count_before = len(page.evaluate("window._labelApp.getDoc().elements"))
+        page.locator("#textSearchInput").fill("Made in China")
+        page.wait_for_timeout(80)
+        assert page.locator("#labelCanvas .el.search-hit").count() == 1
+        page.click("#btnDeleteMatched")
+        page.wait_for_timeout(80)
+        assert len(page.evaluate("window._labelApp.getDoc().elements")) == el_count_before - 1
+        page.keyboard.press("Control+z")
+        page.wait_for_timeout(80)
+        assert len(page.evaluate("window._labelApp.getDoc().elements")) == el_count_before
+
+        # 19. Interactive Image Crop modal + strip white bg + Synthetic 2-page PDF drop/auto-trim/editable delete
+        img_data_url = page.evaluate("""() => {
+          const cv = document.createElement("canvas");
+          cv.width = 100; cv.height = 100;
+          const ctx = cv.getContext("2d");
+          ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, 100, 100);
+          ctx.fillStyle = "#000"; ctx.fillRect(20, 10, 60, 30);
+          return cv.toDataURL("image/png");
+        }""")
+        page.evaluate("""(src) => {
+          const dt = new DataTransfer();
+          fetch(src).then(r => r.blob()).then(b => {
+            dt.items.add(new File([b], "crop-test.png", { type: "image/png" }));
+            window.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+          });
+        }""", img_data_url)
+        page.wait_for_timeout(150)
+        page.click("#btnCropImage")
+        page.wait_for_selector("#cropModal:not([hidden])", timeout=5000)
+        page.click("#btnCropAutoTrim")
+        page.click("#btnCropConfirm")
+        page.wait_for_selector("#cropModal[hidden]", state="attached", timeout=5000)
+        cropped_el = page.evaluate("window._labelApp.getDoc().elements.slice(-1)[0]")
+        assert cropped_el["h"] < 10, f"Expected image height shrunk after bottom-blank auto-trim, got {cropped_el}"
+        page.keyboard.press("Delete")
+
+        # Build a valid minimal 2-page PDF cleanly to test PDF drop + auto-trim + multi-page split/delete
+        def build_two_page_pdf():
+            objs = []
+            objs.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+            objs.append(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>\nendobj\n")
+            objs.append(b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 288 432] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n")
+            objs.append(b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+            s1 = b"0 0 0 rg 20 350 200 40 re f BT /F1 12 Tf 20 320 Td (RemoveMeAddr) Tj 20 290 Td (FBA_UNIT_001) Tj ET"
+            objs.append(f"5 0 obj\n<< /Length {len(s1)} >>\nstream\n".encode() + s1 + b"\nendstream\nendobj\n")
+            objs.append(b"6 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 288 432] /Resources << /Font << /F1 4 0 R >> >> /Contents 7 0 R >>\nendobj\n")
+            s2 = b"0 0 0 rg 20 350 200 40 re f BT /F1 12 Tf 20 320 Td (RemoveMeAddr) Tj 20 290 Td (FBA_UNIT_002) Tj ET"
+            objs.append(f"7 0 obj\n<< /Length {len(s2)} >>\nstream\n".encode() + s2 + b"\nendstream\nendobj\n")
+            out = bytearray(b"%PDF-1.4\n")
+            offsets = [0]
+            for obj in objs:
+                offsets.append(len(out))
+                out.extend(obj)
+            xref_pos = len(out)
+            out.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode())
+            for off in offsets[1:]:
+                out.extend(f"{off:010d} 00000 n \n".encode())
+            out.extend(f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode())
+            return bytes(out)
+
+        pdf_b64 = base64.b64encode(build_two_page_pdf()).decode()
+        page.evaluate("""(b64) => {
+          const bin = atob(b64), u8 = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+          const dt = new DataTransfer();
+          dt.items.add(new File([u8], "test-fba.pdf", { type: "application/pdf" }));
+          window.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        }""", pdf_b64)
+        page.wait_for_selector("#cropModal:not([hidden])", timeout=10000)
+        page.click("#btnCropAutoTrim")
+        page.click("#btnPdfApplyCanvas")
+        page.wait_for_selector("#cropModal[hidden]", state="attached", timeout=10000)
+        pdf_doc = page.evaluate("window._labelApp.getDoc()")
+        assert pdf_doc["label"]["h"] < 80, f"PDF auto-trim did not reduce height: {pdf_doc['label']}"
+        assert len(page.evaluate("window._labelApp.getDataRows()")) == 2
+        page.locator("#textSearchInput").fill("RemoveMeAddr")
+        page.wait_for_timeout(80)
+        assert page.locator("#labelCanvas .el.search-hit").count() == 1
+        page.click("#btnDeleteMatched")
+        page.wait_for_timeout(80)
+        assert all("RemoveMeAddr" not in el.get("text", "") for el in page.evaluate("window._labelApp.getDoc().elements"))
+        page.click("#btnPrintDialog")
+        assert "第 1 / 2 页" in page.locator("#previewPageLabel").text_content()
+        page.keyboard.press("Escape")
+
         assert not errors, f"Runtime errors detected: {errors}"
-        print("E2E OK: 8 PDF pages, single-line font height, barcode/QR/placeholder block, bad template reject, batch caps, GBK CSV, multi-sheet Excel, 0 errors!")
+        print("E2E OK: 8 PDF pages, single-line font height, transparent SVG, image crop, 2-page PDF drop/search/delete, 0 errors!")
         browser.close()
 
 

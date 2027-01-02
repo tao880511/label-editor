@@ -179,3 +179,81 @@ test("fitText preserves short text and compresses/truncates long text", () => {
   assert.ok(longFit.scaleX >= 0.42 && longFit.scaleX <= 1);
   assert.ok(longFit.text.includes("..."));
 });
+
+test("barcode and QR SVGs use transparent backgrounds without white fill rects", () => {
+  const bc = core.barcodeSVG("X005CPJR5N", "code128");
+  const qr = core.qrSVG("FBA19X5WRZX0", "M");
+  assert.ok(!bc.includes('fill="#fff"') && !bc.includes('fill="#ffffff"'));
+  assert.ok(!qr.includes('fill="#fff"') && !qr.includes('fill="#ffffff"'));
+});
+
+test("stripWhiteFromRGBA clears edge-connected white while preserving enclosed white text", () => {
+  // 5x5 RGBA: white border + enclosed 3x3 black box with center (2,2) white pixel
+  const w = 5, h = 5;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      const isBlackRing = (x >= 1 && x <= 3 && y >= 1 && y <= 3) && !(x === 2 && y === 2);
+      data[o] = data[o + 1] = data[o + 2] = isBlackRing ? 0 : 255;
+      data[o + 3] = 255;
+    }
+  }
+  core.stripWhiteFromRGBA(data, w, h, { threshold: 240, mode: "edge" });
+  assert.equal(data[3], 0); // outer corner (0,0) cleared
+  assert.equal(data[(2 * w + 2) * 4 + 3], 255); // enclosed center white pixel preserved!
+});
+
+test("computeContentBounds and cropPhysicalMm trim empty margins accurately", () => {
+  const w = 20, h = 20;
+  const data = new Uint8ClampedArray(w * h * 4).fill(255);
+  // Put a black 4x4 block at x=4..7, y=2..5
+  for (let y = 2; y < 6; y++) {
+    for (let x = 4; x < 8; x++) {
+      const o = (y * w + x) * 4;
+      data[o] = data[o + 1] = data[o + 2] = 0;
+    }
+  }
+  const b = core.computeContentBounds(data, w, h, 245, 1);
+  assert.deepEqual(b, { x: 3, y: 1, w: 6, h: 6, empty: false });
+  const mm = core.cropPhysicalMm(100, 150, { x: 0, y: 0, w: 0.9, h: 0.5 });
+  assert.deepEqual(mm, { w: 90, h: 75 });
+});
+
+test("buildPdfElementsAndBatch merges fragments, filters crop, detects dynamic cols, and matchElementsByText searches across pages", () => {
+  const pages = [
+    {
+      wMm: 100, hMm: 150, bgDataUrl: "data:image/png;base64,AAA",
+      items: [
+        { str: "发货地：", xMm: 50, yMm: 10, wMm: 10, hMm: 3, fontPt: 8 },
+        { str: "汉昌街道", xMm: 50, yMm: 14, wMm: 12, hMm: 3, fontPt: 8 },
+        { str: "D1栋", xMm: 62.2, yMm: 14, wMm: 6, hMm: 3, fontPt: 8 },
+        { str: "FCB-2in1-brown", xMm: 54, yMm: 70, wMm: 16, hMm: 3, fontPt: 7 },
+        { str: "ShouldBeCropped", xMm: 50, yMm: 140, wMm: 20, hMm: 3, fontPt: 8 }
+      ]
+    },
+    {
+      wMm: 100, hMm: 150, bgDataUrl: "data:image/png;base64,BBB",
+      items: [
+        { str: "发货地：", xMm: 50, yMm: 10, wMm: 10, hMm: 3, fontPt: 8 },
+        { str: "汉昌街道D1栋", xMm: 50, yMm: 14, wMm: 18.2, hMm: 3, fontPt: 8 },
+        { str: "MC-200ML-YE", xMm: 58, yMm: 70, wMm: 12, hMm: 3, fontPt: 7 },
+        { str: "ShouldBeCropped", xMm: 50, yMm: 140, wMm: 20, hMm: 3, fontPt: 8 }
+      ]
+    }
+  ];
+  const out = core.buildPdfElementsAndBatch(pages, { x: 0, y: 0, w: 1, h: 0.6 });
+  assert.equal(out.labelW, 100);
+  assert.equal(out.labelH, 90);
+  assert.equal(out.textSpecs.length, 3);
+  assert.equal(out.textSpecs[1].text, "汉昌街道D1栋");
+  assert.equal(out.textSpecs[2].text, "{字段1}");
+  assert.equal(out.textSpecs[2].align, "right");
+  assert.equal(out.batchRows[0]["字段1"], "FCB-2in1-brown");
+  assert.equal(out.batchRows[1]["字段1"], "MC-200ML-YE");
+  assert.equal(out.batchRows[1]._pdfImg, "data:image/png;base64,BBB");
+
+  const els = out.textSpecs.map((s, idx) => Object.assign({ id: "el" + (idx + 1), type: "text" }, s));
+  assert.deepEqual(core.matchElementsByText(els, "汉昌", out.batchRows[0], out.batchRows), ["el2"]);
+  assert.deepEqual(core.matchElementsByText(els, "MC-200ML", out.batchRows[0], out.batchRows), ["el3"]);
+});

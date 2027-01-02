@@ -36,11 +36,11 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #1a73e8
 
 /* 中间列：画布 + 批量抽屉 + 状态栏 */
 #centerArea { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-#canvasWrap { flex: 1; min-height: 160px; display: grid; grid-template-columns: 24px 1fr; grid-template-rows: 24px 1fr; min-width: 0; }
+#canvasWrap { flex: 1; min-height: 160px; overflow: hidden; display: grid; grid-template-columns: 24px minmax(0, 1fr); grid-template-rows: 24px minmax(0, 1fr); min-width: 0; }
 #rulerCorner { background: #f1f3f6; border-right: 1px solid #d5d9e0; border-bottom: 1px solid #d5d9e0; font-size: 9px; color: #888; display: flex; align-items: center; justify-content: center; }
 #rulerTop { background: #f1f3f6; border-bottom: 1px solid #d5d9e0; width: 100%; height: 24px; display: block; }
 #rulerLeft { background: #f1f3f6; border-right: 1px solid #d5d9e0; width: 24px; height: 100%; display: block; }
-#canvasScroll { overflow: auto; position: relative; background: #dfe3e9; }
+#canvasScroll { overflow: auto; min-height: 0; min-width: 0; position: relative; background: #dfe3e9; }
 #stage { min-width: 100%; min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 36px; }
 #labelCanvas { position: relative; background: #fff; border-radius: 6px; box-shadow: 0 4px 22px rgba(0,0,0,.22); flex: none; }
 #labelCanvas.drag-over { outline: 2.5px dashed #1a73e8; outline-offset: 4px; }
@@ -104,13 +104,26 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #1a73e8
 .compact-row button { padding: 4px 6px; font-size: 11.5px; flex: 1; white-space: nowrap; }
 .prop-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
 .prop-grid label.span-2 { grid-column: 1 / 3; }
-.prop-grid input[type=number] { width: 56px; }
+.prop-grid input[type=number] { width: 68px; }
 .prop-grid select { flex: 1; min-width: 0; }
 details summary { cursor: pointer; color: #1a56c4; margin: 6px 0 2px; font-size: 12.5px; }
 #layerList { list-style: none; }
-#layerList li { padding: 5px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; display: flex; justify-content: space-between; gap: 6px; }
+#layerList li { padding: 4px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+#layerList li .layer-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#layerList li .layer-del { border: none; background: transparent; color: #999; padding: 0 4px; font-size: 13px; line-height: 1.2; opacity: 0.4; }
+#layerList li:hover .layer-del, #layerList li.search-hit .layer-del { opacity: 1; color: #c62828; }
 #layerList li:hover { background: #eef3fb; }
+#layerList li.search-hit { background: #fef3c7; border-left: 3px solid #d97706; padding-left: 5px; }
 #layerList li.active { background: #d7e6fc; font-weight: 600; }
+.el.search-hit { outline: 2px solid #f59e0b; background: rgba(251, 191, 36, 0.14); }
+.search-bar { display: flex; gap: 6px; margin-bottom: 6px; }
+.search-bar input { flex: 1; min-width: 0; }
+.search-actions { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.search-actions[hidden] { display: none; }
+.search-actions .hint { flex: 1; font-size: 11px; }
+button.danger { background: #d93025; border-color: #d93025; color: #fff; }
+button.danger:hover { background: #b3261e; border-color: #b3261e; }
+#cropSplitTextWrap[hidden] { display: none; }
 
 /* 批量数据抽屉（停靠在画布下方，不遮挡状态栏） */
 #excelDrawer { height: 290px; flex-shrink: 0; background: #fff; border-top: 2px solid #1a73e8; display: flex; flex-direction: column; z-index: 30; }
@@ -145,7 +158,52 @@ details summary { cursor: pointer; color: #1a56c4; margin: 6px 0 2px; font-size:
 #previewViewport { flex: 1; min-height: 260px; overflow: auto; background: #dfe3e9; display: flex; align-items: center; justify-content: center; padding: 24px; }
 #previewSheet { position: relative; background: #fff; box-shadow: 0 4px 20px rgba(0,0,0,.22); overflow: hidden; flex: none; }
 .preview-cell { position: absolute; overflow: hidden; outline: 1px dashed rgba(26, 115, 232, 0.45); outline-offset: -0.5px; }
-.modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid #e5e7eb; background: #fff; }
+.modal-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid #e5e7eb; background: #fff; flex-wrap: wrap; }
+.modal-foot .hint { margin-right: auto; }
+#cropPdfActions, #cropImageActions { display: inline-flex; gap: 8px; }
+#cropPdfActions[hidden], #cropImageActions[hidden], #pdfPageControls[hidden], #cropKeepAspectWrap[hidden], #imageProps[hidden] { display: none; }
+#pdfPageControls { display: inline-flex; align-items: center; gap: 8px; }
+.crop-dialog { width: min(980px, 94vw); }
+#cropViewport { flex: 1; min-height: 300px; max-height: 64vh; overflow: auto; background: #cfd6e0; display: flex; align-items: center; justify-content: center; padding: 24px; user-select: none; }
+#cropStage {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  cursor: crosshair;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, .25);
+  background-color: #fff;
+  background-image: linear-gradient(45deg, #eef1f5 25%, transparent 25%),
+    linear-gradient(-45deg, #eef1f5 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #eef1f5 75%),
+    linear-gradient(-45deg, transparent 75%, #eef1f5 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  overflow: hidden;
+}
+#cropPreviewCanvas { display: block; pointer-events: none; }
+#cropBox {
+  position: absolute;
+  border: 2px solid #1a73e8;
+  box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.48);
+  cursor: move;
+  box-sizing: border-box;
+}
+.crop-handle {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  background: #fff;
+  border: 2px solid #1a73e8;
+  border-radius: 2px;
+}
+.crop-handle.nw { left: -6px; top: -6px; cursor: nwse-resize; }
+.crop-handle.n { left: calc(50% - 5.5px); top: -6px; cursor: ns-resize; }
+.crop-handle.ne { right: -6px; top: -6px; cursor: nesw-resize; }
+.crop-handle.e { right: -6px; top: calc(50% - 5.5px); cursor: ew-resize; }
+.crop-handle.se { right: -6px; bottom: -6px; cursor: nwse-resize; }
+.crop-handle.s { bottom: -6px; left: calc(50% - 5.5px); cursor: ns-resize; }
+.crop-handle.sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
+.crop-handle.w { left: -6px; top: calc(50% - 5.5px); cursor: ew-resize; }
 
 /* 打印：重置 html/body 避免多页被截断 */
 #printRoot { display: none; }

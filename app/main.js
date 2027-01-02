@@ -52,13 +52,35 @@ ipcMain.handle('save-template', async (e, content, defaultName) => {
 ipcMain.handle('open-template', async (e) => {
   const w = getActiveWindow(e.sender);
   const r = await dialog.showOpenDialog(w, {
-    title: '打开模板',
+    title: '打开模板或 PDF 标签',
     properties: ['openFile'],
-    filters: [{ name: '标签模板', extensions: ['json'] }]
+    filters: [{ name: '模板 / PDF 标签', extensions: ['json', 'pdf'] }]
   });
   if (r.canceled || !r.filePaths.length) return { canceled: true };
   try {
-    return { canceled: false, filePath: r.filePaths[0], content: fs.readFileSync(r.filePaths[0], 'utf8') };
+    const fp = r.filePaths[0];
+    const ext = path.extname(fp).slice(1).toLowerCase();
+    if (ext === 'pdf') {
+      const buf = fs.readFileSync(fp);
+      return { canceled: false, filePath: fp, ext: 'pdf', base64: buf.toString('base64') };
+    }
+    return { canceled: false, filePath: fp, ext: 'json', content: fs.readFileSync(fp, 'utf8') };
+  } catch (err) {
+    return { canceled: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('open-pdf', async (e) => {
+  const w = getActiveWindow(e.sender);
+  const r = await dialog.showOpenDialog(w, {
+    title: '导入 PDF 标签（产品条码 / FBA 箱唛）',
+    properties: ['openFile'],
+    filters: [{ name: 'PDF 文件', extensions: ['pdf'] }]
+  });
+  if (r.canceled || !r.filePaths.length) return { canceled: true };
+  try {
+    const buf = fs.readFileSync(r.filePaths[0]);
+    return { canceled: false, filePath: r.filePaths[0], base64: buf.toString('base64') };
   } catch (err) {
     return { canceled: false, error: err && err.message ? err.message : String(err) };
   }
