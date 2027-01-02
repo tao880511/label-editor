@@ -149,6 +149,12 @@
           <label>左偏 <input id="offsetX" type="number" step="0.5" min="-15" max="15"> mm</label>
           <label>上偏 <input id="offsetY" type="number" step="0.5" min="-15" max="15"> mm</label>
         </div>
+        <label>点阵精度
+          <select id="printerDpi">
+            <option value="203">203 DPI（8点/mm GK888t）</option>
+            <option value="300">300 DPI（12点/mm）</option>
+          </select>
+        </label>
         <label>单张打印份数 <input id="copies" type="number" step="1" min="1" max="999"> 份</label>
         <label class="check"><input id="printColor" type="checkbox"> 彩色输出（热敏黑白不勾选）</label>
         <p class="hint">直接打印时纸张按总宽（单张宽×排数+间距）×行高自动设置、边距无、100% 缩放。打偏了调左偏/上偏。</p>
@@ -159,6 +165,7 @@
       <h3>元素属性</h3>
       <div id="noSelection" class="hint">未选中元素。点击画布上的元素编辑。</div>
       <div id="propBody" hidden>
+        <div id="lockedPropNotice" class="hint" hidden style="color:#b45309;margin-bottom:4px">🔒 当前元素已锁定：允许选中与复制，先点「解锁」再修改</div>
         <div class="prop-grid">
           <label>宽 <input id="elW" type="number" step="0.1" min="1"> mm</label>
           <label>高 <input id="elH" type="number" step="0.1" min="0.5"> mm</label>
@@ -198,6 +205,11 @@
               <option value="code128">Code 128（自动优化）</option>
               <option value="code39">Code 39</option>
               <option value="ean13">EAN-13（12/13位数字）</option>
+              <option value="upca">UPC-A（11/12位数字）</option>
+              <option value="ean8">EAN-8（7/8位数字）</option>
+              <option value="itf">ITF / ITF-14（偶数位/14位箱码）</option>
+              <option value="pdf417">PDF417（FBA箱唛二维条码）</option>
+              <option value="datamatrix">Data Matrix（工业二维码）</option>
             </select>
           </label>
           <label class="check span-2" id="showTextWrap"><input id="elShowText" type="checkbox"> 条码下方显示文字</label>
@@ -212,6 +224,7 @@
             </select>
           </label>
         </div>
+        <div id="barcodeDotHint" class="hint" hidden style="margin:4px 0"></div>
         <div class="prop-grid" id="shapeProps" hidden>
           <label id="shapeTypeWrap">图形
             <select id="elShape">
@@ -231,9 +244,20 @@
           </label>
         </div>
         <div class="prop-grid" id="imageProps" hidden>
+          <label class="span-2">适应方式
+            <select id="elImageFit">
+              <option value="contain">保持比例完整显示 (Contain)</option>
+              <option value="cover">裁切铺满框 (Cover)</option>
+              <option value="stretch">拉伸填满框 (Stretch)</option>
+            </select>
+          </label>
+          <label class="span-2">黑白阈值
+            <input id="elImageThreshold" type="range" min="40" max="230" step="5" value="150" style="flex:1">
+            <span id="elImageThresholdVal" class="hint" style="min-width:26px;text-align:right">150</span>
+          </label>
           <button type="button" id="btnCropImage" class="span-2">✂️ 裁剪图片 / PDF</button>
           <button type="button" id="btnStripImageBg" class="span-2">✨ 去白底（白底变透明）</button>
-          <button type="button" id="btnCrispImage" class="span-2" title="按 203 DPI 对齐点阵并转为纯黑白 1-bit，解决热敏打印发虚/灰边糊字">⚡ 热敏黑白锐化（对齐203DPI防糊）</button>
+          <button type="button" id="btnCrispImage" class="span-2" title="按所设点阵对齐并转为纯黑白 1-bit，解决热敏打印发虚/灰边糊字">⚡ 热敏黑白锐化（对齐点阵防糊）</button>
         </div>
         <div class="btn-row">
           <button id="btnBringFront">置顶</button>
@@ -280,6 +304,7 @@
       <button id="btnPreviewPrint" class="primary">🖨️ 立即直接打印</button>
       <button id="btnPreviewSystem">🪟 系统打印对话框</button>
       <button id="btnPreviewPDF">📄 导出 PDF</button>
+      <button id="btnPreviewZPL" title="导出 1-bit 纯黑白 ^GFA ZPL 指令，绕过系统驱动发糊">🏷️ 导出 ZPL</button>
       <button id="btnPreviewCancel">关闭</button>
     </div>
   </div>
@@ -346,6 +371,7 @@
 <div id="printRoot"></div>
 <style id="pageStyle"></style>
 
+<script src="vendor/bwip-js-min.js"></script>
 <script src="vendor/qrcode.js"></script>
 <script src="vendor/qrcode_UTF8.js"></script>
 <script src="vendor/xlsx.full.min.js"></script>

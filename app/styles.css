@@ -83,6 +83,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #1a73e8
 .el-qrcode-inner svg { display: block; width: 100%; height: 100%; }
 .el-image-inner { width: 100%; height: 100%; }
 .el-image-inner img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.el-image-inner img.fit-cover { object-fit: cover; }
+.el-image-inner img.fit-stretch { object-fit: fill; }
 .el-image-inner img.crisp { image-rendering: pixelated; }
 .el-shape { box-sizing: border-box; width: 100%; height: 100%; border-style: solid; border-color: #000; }
 .el-shape.round { border-radius: 6px; }
@@ -109,8 +111,11 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #1a73e8
 .prop-grid select { flex: 1; min-width: 0; }
 details summary { cursor: pointer; color: #1a56c4; margin: 6px 0 2px; font-size: 12.5px; }
 #layerList { list-style: none; }
-#layerList li { padding: 4px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+#layerList li { padding: 4px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 #layerList li .layer-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#layerList li.is-hidden-layer .layer-label { opacity: 0.45; text-decoration: line-through; }
+#layerList li .layer-vis { border: none; background: transparent; padding: 0 3px; font-size: 12px; line-height: 1.2; opacity: 0.65; }
+#layerList li .layer-vis:hover { opacity: 1; background: transparent; }
 #layerList li .layer-del { border: none; background: transparent; color: #999; padding: 0 4px; font-size: 13px; line-height: 1.2; opacity: 0.4; }
 #layerList li:hover .layer-del, #layerList li.search-hit .layer-del { opacity: 1; color: #c62828; }
 #layerList li:hover { background: #eef3fb; }

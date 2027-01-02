@@ -36,14 +36,17 @@ def run():
         assert page.evaluate("document.getElementById('qrProps').offsetParent === null")
         assert page.evaluate("document.getElementById('shapeProps').offsetParent === null")
 
-        # 2. Arrow key nudge + undo/redo
+        # 2. Arrow key nudge (0.1mm / Shift+1mm) + undo/redo
         orig_x = float(page.locator("#elX").input_value())
         page.keyboard.press("ArrowRight")
-        assert abs(float(page.locator("#elX").input_value()) - (orig_x + 0.5)) < 1e-6
+        assert abs(float(page.locator("#elX").input_value()) - (orig_x + 0.1)) < 1e-6
         page.keyboard.press("Control+z")
         assert abs(float(page.locator("#elX").input_value()) - orig_x) < 1e-6
         page.keyboard.press("Control+y")
-        assert abs(float(page.locator("#elX").input_value()) - (orig_x + 0.5)) < 1e-6
+        assert abs(float(page.locator("#elX").input_value()) - (orig_x + 0.1)) < 1e-6
+        page.keyboard.press("Shift+ArrowRight")
+        assert abs(float(page.locator("#elX").input_value()) - (orig_x + 1.1)) < 1e-6
+        page.keyboard.press("Control+z")
         page.keyboard.press("Control+z")
 
         # 3. Ctrl+Z inside textarea must NOT undo canvas element state
@@ -487,8 +490,181 @@ def run():
         }""")
         assert sh_res["crisp"] is True and sh_res["gray"] == 0, f"Unexpected crisp button result: {sh_res}"
 
+        # 25. Image fit mode & monochrome threshold slider re-sharpen losslessly from raw source
+        page.select_option("#elImageFit", "cover")
+        page.wait_for_timeout(40)
+        assert page.locator("#labelCanvas .el-image-inner img.fit-cover").count() == 1
+        thresh_res = page.evaluate("""async () => {
+          const inp = document.getElementById("elImageThreshold");
+          async function setThreshAndCount(v) {
+            inp.value = String(v);
+            inp.dispatchEvent(new Event("input", { bubbles: true }));
+            inp.dispatchEvent(new Event("change", { bubbles: true }));
+            await new Promise(r => setTimeout(r, 80));
+            const doc = window._labelApp.getDoc();
+            const imgs = doc.elements.filter(e => e.type === "image");
+            const imgEl = imgs[imgs.length - 1];
+            const im = new Image();
+            await new Promise(r => { im.onload = r; im.src = imgEl.src; });
+            const cv = document.createElement("canvas");
+            cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+            const ctx = cv.getContext("2d");
+            ctx.drawImage(im, 0, 0);
+            const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+            let black = 0, gray = 0;
+            for (let i = 0; i < d.length; i += 4) {
+              const a = d[i + 3];
+              const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+              if (a === 255 && lum <= 2) black++;
+              else if (a !== 0 && !(a === 255 && lum >= 253)) gray++;
+            }
+            return { valText: document.getElementById("elImageThresholdVal").textContent, black, gray, thresh: imgEl.threshold };
+          }
+          const low = await setThreshAndCount(80);
+          const high = await setThreshAndCount(200);
+          return { low, high };
+        }""")
+        assert thresh_res["low"]["valText"] == "80" and thresh_res["high"]["valText"] == "200"
+        assert thresh_res["low"]["thresh"] == 80 and thresh_res["high"]["thresh"] == 200
+        assert thresh_res["low"]["gray"] == 0 and thresh_res["high"]["gray"] == 0
+        assert thresh_res["high"]["black"] > thresh_res["low"]["black"], f"Expected threshold 200 to recover more dark pixels than 80: {thresh_res}"
+
+        # 24. Locked element allows selection & duplicate (#btnDupEl & Ctrl+D) into unlocked copy while blocking edits/delete
+        before_lock_cnt = len(page.evaluate("window._labelApp.getDoc().elements"))
+        locked_id = page.evaluate("(() => { const imgs = window._labelApp.getDoc().elements.filter(e => e.type === 'image'); return imgs[imgs.length - 1].id; })()")
+        page.click("#btnToggleLock")
+        page.wait_for_selector("#lockedPropNotice:not([hidden])", timeout=3000)
+        assert page.locator("#elW").is_disabled() is True
+        page.keyboard.press("Delete")
+        assert len(page.evaluate("window._labelApp.getDoc().elements")) == before_lock_cnt
+        page.click("#btnDupEl")
+        page.wait_for_timeout(40)
+        dup_doc = page.evaluate("window._labelApp.getDoc()")
+        assert len(dup_doc["elements"]) == before_lock_cnt + 1
+        assert dup_doc["elements"][-1].get("locked", False) is False
+        assert page.locator("#elW").is_disabled() is False
+        page.locator('#labelCanvas .el[data-id="' + locked_id + '"]').click(position={"x": 12, "y": 2})
+        page.keyboard.press("Control+d")
+        page.wait_for_timeout(40)
+        dup_doc2 = page.evaluate("window._labelApp.getDoc()")
+        assert len(dup_doc2["elements"]) == before_lock_cnt + 2
+        assert dup_doc2["elements"][-1].get("locked", False) is False
+
+        # 22. All 5 new barcode types + 203/300 DPI dot-width hint & narrow-bar print blocking
+        tpl_203 = """{
+          "label": { "w": 50, "h": 30, "cols": 1, "colGap": 2, "rowGap": 2, "offsetX": 0, "offsetY": 0, "copies": 3, "color": false, "printerDpi": 203 },
+          "elements": [
+            { "id": "el1", "type": "barcode", "barcodeType": "upca", "text": "01234567890", "x": 3, "y": 4, "w": 42, "h": 18, "showText": true }
+          ]
+        }"""
+        page.evaluate("""(txt) => {
+          const dt = new DataTransfer();
+          dt.items.add(new File([txt], "barcodes.json", { type: "application/json" }));
+          window.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        }""", tpl_203)
+        page.wait_for_timeout(80)
+        page.locator('#labelCanvas .el[data-id="el1"]').click()
+        for btype, sample in [
+            ("upca", "01234567890"),
+            ("ean8", "9638507"),
+            ("itf", "12345678901234"),
+            ("pdf417", "Batch-2027 中文"),
+            ("datamatrix", "DM-00123-CN"),
+        ]:
+            page.select_option("#elBarcodeType", btype)
+            page.fill("#elText", sample)
+            page.locator("#elText").dispatch_event("change")
+            page.wait_for_timeout(30)
+            svg_nodes = page.locator('#labelCanvas .el[data-id="el1"] svg path, #labelCanvas .el[data-id="el1"] svg rect').count()
+            assert svg_nodes > 0, f"Barcode {btype} rendered 0 SVG paths/rects"
+            assert "点" in (page.locator("#barcodeDotHint").text_content() or "")
+
+        # Odd-length ITF must block print
+        page.select_option("#elBarcodeType", "itf")
+        page.fill("#elText", "12345")
+        page.locator("#elText").dispatch_event("change")
+        page.click("#btnPrintDialog")
+        assert page.locator("#btnPreviewPrint").is_disabled() is True
+        page.click("#btnClosePreview")
+
+        # 203 vs 300 DPI hint and Code 128 narrow-bar (< 1 dot at 203 DPI) blocking
+        page.select_option("#elBarcodeType", "code128")
+        page.fill("#elText", "CODE128BARCODE99")
+        page.fill("#elW", "42")
+        page.locator("#elW").dispatch_event("change")
+        assert "203 DPI" in (page.locator("#barcodeDotHint").text_content() or "")
+        page.evaluate("""() => {
+          const el = document.getElementById("printerDpi");
+          const d = el && el.closest("details");
+          if (d && !d.open) d.querySelector("summary").click();
+        }""")
+        page.select_option("#printerDpi", "300")
+        assert "300 DPI" in (page.locator("#barcodeDotHint").text_content() or "")
+        page.select_option("#printerDpi", "203")
+        page.fill("#elW", "8")
+        page.locator("#elW").dispatch_event("change")
+        hint_narrow = page.locator("#barcodeDotHint").text_content() or ""
+        assert "不足 203 DPI" in hint_narrow, f"Expected 203 DPI underflow warning, got: {hint_narrow}"
+        page.click("#btnPrintDialog")
+        assert page.locator("#btnPreviewPrint").is_disabled() is True
+        assert page.locator("#btnPreviewZPL").is_disabled() is True
+        assert "校验错误" in (page.locator("#previewSummary").text_content() or "")
+        page.click("#btnClosePreview")
+
+        # 23. Layer visibility eye toggle hides invalid barcode from canvas & unblocks print, then restores
+        page.click("#layerList li .layer-vis")
+        page.wait_for_timeout(40)
+        assert page.locator("#layerList li.is-hidden-layer").count() == 1
+        assert page.locator('#labelCanvas .el[data-id="el1"]').count() == 0
+        assert page.evaluate("window._labelApp.getDoc().elements[0].visible") is False
+        page.click("#btnPrintDialog")
+        page.wait_for_timeout(50)
+        assert page.locator("#btnPreviewPrint").is_disabled() is False
+        assert page.locator("#btnPreviewZPL").is_disabled() is False
+        assert page.locator("#previewSheet .el").count() == 0
+        page.click("#btnClosePreview")
+        page.click("#layerList li .layer-vis")
+        page.wait_for_timeout(40)
+        assert page.locator("#layerList li.is-hidden-layer").count() == 0
+        assert page.locator('#labelCanvas .el[data-id="el1"]').count() == 1
+
+        # 26. Pure 1-bit ^GFA ZPL II export (^PQ coalescing + RLE round-trip + preview download button)
+        page.locator('#labelCanvas .el[data-id="el1"]').click()
+        page.fill("#elText", "TEST-ZPL-01")
+        page.fill("#elW", "42")
+        page.locator("#elW").dispatch_event("change")
+        zpl_res = page.evaluate("""async () => {
+          const out = await window._labelApp.exportZPL(false, { dryRun: true });
+          const hdr = out.zpl.match(/GFA,(\\d+),(\\d+),(\\d+),/);
+          if (!hdr) return { ok: false, zpl: out.zpl };
+          const total = parseInt(hdr[1], 10), bpr = parseInt(hdr[3], 10);
+          const rows = Math.round(total / bpr);
+          const hexStart = hdr.index + hdr[0].length;
+          const hexEnd = out.zpl.indexOf("^FS", hexStart);
+          const raw = window.LabelCore.decodeZplHexRLE(out.zpl.slice(hexStart, hexEnd), bpr, rows);
+          let blackBits = 0;
+          for (let i = 0; i < raw.length; i++) {
+            for (let b = 0; b < 8; b++) if (raw[i] & (1 << b)) blackBits++;
+          }
+          return { ok: true, zpl: out.zpl, xaCount: out.zpl.split("^XA").length - 1, bytes: raw.length, total, rows, bpr, blackBits };
+        }""")
+        assert zpl_res["ok"] is True, f"ZPL export failed: {zpl_res}"
+        assert zpl_res["xaCount"] == 1, f"Expected 3 copies coalesced into 1 ^XA command: {zpl_res}"
+        assert "^XA" in zpl_res["zpl"] and "^PW400" in zpl_res["zpl"] and "^LL256" in zpl_res["zpl"]
+        assert "^PQ3" in zpl_res["zpl"] and "^XZ" in zpl_res["zpl"]
+        assert zpl_res["bytes"] == zpl_res["total"] and zpl_res["blackBits"] > 100
+
+        page.click("#btnPrintDialog")
+        assert page.locator("#btnPreviewZPL").is_disabled() is False
+        with page.expect_download() as dl_info:
+            page.click("#btnPreviewZPL")
+        dl_path = dl_info.value.path()
+        with open(dl_path, "r", encoding="utf-8") as zf:
+            dl_zpl = zf.read()
+        assert "^FO0,0^GFA," in dl_zpl and "^PQ3" in dl_zpl
+
         assert not errors, f"Runtime errors detected: {errors}"
-        print("E2E OK: 8 PDF pages, single-line font height, transparent SVG, image crop, 2-page PDF drop/search/delete, DLabel .ddl import, 203 DPI crisp print, 0 errors!")
+        print("E2E OK: 8 PDF pages, single-line font height, transparent SVG, image crop, 2-page PDF drop/search/delete, DLabel .ddl import, 203 DPI crisp print, 5 industrial barcodes, DPI dot guard, layer hide, lock dup, image fit/threshold, ZPL ^GFA export, 0 errors!")
         browser.close()
 
 

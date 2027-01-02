@@ -9,5 +9,6 @@ contextBridge.exposeInMainWorld('labelApp', {
   listPrinters: () => ipcRenderer.invoke('list-printers'),
   printSilent: (opts) => ipcRenderer.invoke('print-silent', opts),
   printDialog: (opts) => ipcRenderer.invoke('print-dialog', opts),
-  exportPDF: (opts) => ipcRenderer.invoke('export-pdf', opts)
+  exportPDF: (opts) => ipcRenderer.invoke('export-pdf', opts),
+  saveZPL: (content, name) => ipcRenderer.invoke('save-zpl', content, name)
 });
