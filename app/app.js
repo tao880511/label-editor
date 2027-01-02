@@ -1046,10 +1046,37 @@
   }
   $("btnSave").onclick = saveTemplate;
 
+  function clearPdfBatchIfActive() {
+    if (dataRows.length && dataRows.every(function (r) { return !!(r && r._pdfImg); })) {
+      dataRows = []; dataCols = []; rowChecked = []; currentRow = 0;
+      $("excelDrawer").hidden = true;
+    }
+  }
+
+  function loadDLabelBuffer(uint8OrText, name) {
+    var xmlText = typeof uint8OrText === "string" ? uint8OrText : C.decodeTextBuffer(uint8OrText);
+    var res = C.parseDLabelXML(xmlText);
+    if (res.error) throw new Error(res.error);
+    clearPdfBatchIfActive();
+    pushHistory();
+    doc = normalizeDoc(res.doc);
+    selectedId = null;
+    render();
+    setTimeout(function () { $("zoomFit").click(); }, 20);
+    var extra = res.usedPreviewFallback ? "（未拆出矢量元素，已载入预览图）"
+      : (res.skipped ? "（已跳过 " + res.skipped + " 个暂不支持的私有控件）" : "");
+    status("已导入 DLabel 模板「" + (name || "模板.ddl") + "」（" + doc.label.w + "×" + doc.label.h + "mm，" +
+      doc.elements.length + " 个元素）" + extra);
+  }
+
   function loadTemplateContent(content) {
+    if (/^\s*(?:<\?xml\b[\s\S]*?)?<DLabel\b/.test(String(content || ""))) {
+      return loadDLabelBuffer(content, "DLabel 模板");
+    }
     var parsed = JSON.parse(content);
     var validated = C.validateAndNormalizeTemplate(parsed);
     if (validated.error) throw new Error(validated.error);
+    clearPdfBatchIfActive();
     pushHistory();
     doc = normalizeDoc(parsed);
     selectedId = null;
@@ -1060,32 +1087,46 @@
 
   $("btnOpen").onclick = async function () {
     var content = null;
+    var dlabelName = "";
+    var dlabelBytes = null;
     if (window.labelApp && window.labelApp.isElectron) {
       var r = await window.labelApp.openTemplate();
       if (r.canceled) return;
       if (r.error) return alert("打开失败：" + r.error);
+      var fName = (r.filePath || "").split(/[\\/]/).pop();
       if (r.ext === "pdf" && r.base64) {
-        var name = (r.filePath || "标签.pdf").split(/[\\/]/).pop();
-        return openPdfCropModal(b64ToUint8(r.base64), name);
+        return openPdfCropModal(b64ToUint8(r.base64), fName || "标签.pdf");
       }
-      content = r.content;
+      if ((r.ext === "ddl" || r.ext === "dlabel") && r.base64) {
+        dlabelBytes = b64ToUint8(r.base64);
+        dlabelName = fName;
+      } else {
+        content = r.content;
+      }
     } else {
       var input = $("fileFallback");
-      input.accept = ".json,.pdf"; input.value = "";
+      input.accept = ".json,.ddl,.dlabel,.pdf"; input.value = "";
       var file = await new Promise(function (resolve) {
         input.onchange = function () { resolve(input.files[0] || null); };
         input.click();
       });
       if (!file) return;
-      if ((file.name || "").toLowerCase().endsWith(".pdf")) {
+      var lowerName = (file.name || "").toLowerCase();
+      if (lowerName.endsWith(".pdf")) {
         return openPdfCropModal(new Uint8Array(await file.arrayBuffer()), file.name);
       }
-      content = await file.text();
+      if (lowerName.endsWith(".ddl") || lowerName.endsWith(".dlabel")) {
+        dlabelBytes = new Uint8Array(await file.arrayBuffer());
+        dlabelName = file.name;
+      } else {
+        content = await file.text();
+      }
     }
     try {
-      loadTemplateContent(content);
+      if (dlabelBytes) loadDLabelBuffer(dlabelBytes, dlabelName);
+      else loadTemplateContent(content);
     } catch (e) {
-      var reason = e instanceof SyntaxError ? "JSON 语法格式错误" : (e && e.message ? e.message : "不是有效的标签模板 JSON");
+      var reason = e instanceof SyntaxError ? "JSON 语法格式错误" : (e && e.message ? e.message : "不是有效的标签模板");
       alert("打开模板失败：" + reason);
     }
   };
@@ -1403,6 +1444,12 @@
     } else if (ext === "pdf") {
       file.arrayBuffer().then(function (ab) {
         openPdfCropModal(new Uint8Array(ab), name);
+      });
+    } else if (ext === "ddl" || ext === "dlabel") {
+      file.arrayBuffer().then(function (ab) {
+        try {
+          loadDLabelBuffer(new Uint8Array(ab), name);
+        } catch (err) { alert("打开 DLabel 模板失败：" + err.message); }
       });
     } else if (["png", "jpg", "jpeg", "gif", "bmp", "webp", "svg"].indexOf(ext) >= 0) {
       var reader = new FileReader();

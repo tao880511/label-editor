@@ -52,9 +52,9 @@ ipcMain.handle('save-template', async (e, content, defaultName) => {
 ipcMain.handle('open-template', async (e) => {
   const w = getActiveWindow(e.sender);
   const r = await dialog.showOpenDialog(w, {
-    title: '打开模板或 PDF 标签',
+    title: '打开模板 / DLabel(.ddl) / PDF 标签',
     properties: ['openFile'],
-    filters: [{ name: '模板 / PDF 标签', extensions: ['json', 'pdf'] }]
+    filters: [{ name: '模板 / DLabel / PDF', extensions: ['json', 'ddl', 'dlabel', 'pdf'] }]
   });
   if (r.canceled || !r.filePaths.length) return { canceled: true };
   try {
@@ -63,6 +63,10 @@ ipcMain.handle('open-template', async (e) => {
     if (ext === 'pdf') {
       const buf = fs.readFileSync(fp);
       return { canceled: false, filePath: fp, ext: 'pdf', base64: buf.toString('base64') };
+    }
+    if (ext === 'ddl' || ext === 'dlabel') {
+      const buf = fs.readFileSync(fp);
+      return { canceled: false, filePath: fp, ext, base64: buf.toString('base64') };
     }
     return { canceled: false, filePath: fp, ext: 'json', content: fs.readFileSync(fp, 'utf8') };
   } catch (err) {

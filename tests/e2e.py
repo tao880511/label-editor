@@ -383,8 +383,37 @@ def run():
         assert "第 1 / 2 页" in page.locator("#previewPageLabel").text_content()
         page.keyboard.press("Escape")
 
+        # 20. Dragging a DLabel .ddl XML template loads paper cols, barcode, entities, and autofit text
+        ddl_xml = """<?xml version="1.0" encoding="utf-8"?>
+<DLabel version="3.2.8" source="pc">
+  <paper w="50" h="30" colcount="2" colspacing="2" horoffset="0" veroffset="0" />
+  <drawobj itemtype="7" barcodetype="CODE_128" l="2.80" t="1.42" w="45.97" h="16.52" fontsize="9" textposition="0">
+    <textlist><text value="X005CPJR5N" datasource="0" sourcetext="1" /></textlist>
+  </drawobj>
+  <drawobj itemtype="5" l="2.30" t="18.44" w="46.47" h="5.03" fontsize="10" alignment="3" fontfamily="微软雅黑">
+    <textlist><text value="New - Aobrodzo Corner Plant Stand 27&quot; Tall, Black Metal" datasource="0" sourcetext="0" /></textlist>
+  </drawobj>
+  <drawobj itemtype="5" l="25.66" t="23.76" w="22.23" h="4.50" fontsize="9" alignment="4" fontfamily="微软雅黑">
+    <textlist><text value="Made in China" datasource="0" sourcetext="1" /></textlist>
+  </drawobj>
+</DLabel>"""
+        page.evaluate("""(xmlText) => {
+          const dt = new DataTransfer();
+          dt.items.add(new File([xmlText], "u-leg.ddl", { type: "text/xml" }));
+          window.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        }""", ddl_xml)
+        page.wait_for_timeout(120)
+        ddl_doc = page.evaluate("window._labelApp.getDoc()")
+        assert ddl_doc["label"]["w"] == 50 and ddl_doc["label"]["h"] == 30, f"Unexpected DLabel paper: {ddl_doc['label']}"
+        assert ddl_doc["label"]["cols"] == 2 and ddl_doc["label"]["colGap"] == 2
+        assert len(page.evaluate("window._labelApp.getDataRows()")) == 0, "DLabel drop should clear active PDF batch"
+        assert len(ddl_doc["elements"]) == 3
+        assert ddl_doc["elements"][0]["type"] == "barcode" and ddl_doc["elements"][0]["text"] == "X005CPJR5N"
+        assert ddl_doc["elements"][1]["autoFit"] is True and '27"' in ddl_doc["elements"][1]["text"]
+        assert ddl_doc["elements"][2]["align"] == "right" and ddl_doc["elements"][2]["text"] == "Made in China"
+
         assert not errors, f"Runtime errors detected: {errors}"
-        print("E2E OK: 8 PDF pages, single-line font height, transparent SVG, image crop, 2-page PDF drop/search/delete, 0 errors!")
+        print("E2E OK: 8 PDF pages, single-line font height, transparent SVG, image crop, 2-page PDF drop/search/delete, DLabel .ddl import, 0 errors!")
         browser.close()
 
 

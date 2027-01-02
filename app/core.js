@@ -942,6 +942,280 @@
     return matchedIds;
   }
 
+  /* ================= DLabel (.ddl / .dlabel) XML 解析 ================= */
+  function decodeXmlEntities(s) {
+    return String(s == null ? "" : s)
+      .replace(/&#x([0-9a-fA-F]+);/g, function (_m, hex) { return String.fromCodePoint(parseInt(hex, 16)); })
+      .replace(/&#(\d+);/g, function (_m, num) { return String.fromCodePoint(parseInt(num, 10)); })
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&amp;/g, "&");
+  }
+
+  function parseXmlAttrMap(attrText) {
+    var map = {};
+    var i = 0, len = attrText.length;
+    while (i < len) {
+      while (i < len && /[\s\/]/.test(attrText[i])) i++;
+      if (i >= len) break;
+      var kStart = i;
+      while (i < len && !/[\s=\/>]/.test(attrText[i])) i++;
+      var key = attrText.slice(kStart, i);
+      while (i < len && /\s/.test(attrText[i])) i++;
+      if (attrText[i] !== "=") { continue; }
+      i++;
+      while (i < len && /\s/.test(attrText[i])) i++;
+      var quote = attrText[i];
+      if (quote === '"' || quote === "'") {
+        i++;
+        var vStart = i;
+        while (i < len && attrText[i] !== quote) i++;
+        map[key] = decodeXmlEntities(attrText.slice(vStart, i));
+        if (i < len) i++;
+      } else {
+        var vStart2 = i;
+        while (i < len && !/[\s>]/.test(attrText[i])) i++;
+        map[key] = decodeXmlEntities(attrText.slice(vStart2, i));
+      }
+    }
+    return map;
+  }
+
+  function scanXmlTagEnd(xml, openLtIdx) {
+    var inQuote = "";
+    for (var i = openLtIdx; i < xml.length; i++) {
+      var ch = xml[i];
+      if (inQuote) {
+        if (ch === inQuote) inQuote = "";
+      } else if (ch === '"' || ch === "'") {
+        inQuote = ch;
+      } else if (ch === ">") {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  function findXmlTags(xml, tagName) {
+    var out = [];
+    var needle = "<" + tagName;
+    var pos = 0;
+    while (pos < xml.length) {
+      var idx = xml.indexOf(needle, pos);
+      if (idx < 0) break;
+      var after = xml[idx + needle.length] || "";
+      if (after && !/[\s\/>]/.test(after)) { pos = idx + needle.length; continue; }
+      var endTag = scanXmlTagEnd(xml, idx);
+      if (endTag < 0) break;
+      var selfClosing = xml[endTag - 1] === "/";
+      var attrRaw = xml.slice(idx + needle.length, selfClosing ? endTag - 1 : endTag);
+      var body = "";
+      var nextPos = endTag + 1;
+      if (!selfClosing) {
+        var closeToken = "</" + tagName + ">";
+        var closeIdx = xml.indexOf(closeToken, nextPos);
+        if (closeIdx >= 0) {
+          body = xml.slice(nextPos, closeIdx);
+          nextPos = closeIdx + closeToken.length;
+        }
+      }
+      out.push({ attrs: parseXmlAttrMap(attrRaw), body: body });
+      pos = nextPos;
+    }
+    return out;
+  }
+
+  function parseDLabelXML(xmlText) {
+    var raw = String(xmlText == null ? "" : xmlText).replace(/^\uFEFF/, "").trim();
+    if (!raw || raw.indexOf("<DLabel") < 0) {
+      return { doc: null, skipped: 0, usedPreviewFallback: false, error: "文件不是有效的明文 DLabel XML 模板（仅支持未加密的 .ddl / .dlabel）" };
+    }
+    var dlabels = findXmlTags(raw, "DLabel");
+    var papers = findXmlTags(raw, "paper");
+    if (!dlabels.length || !papers.length) {
+      return { doc: null, skipped: 0, usedPreviewFallback: false, error: "DLabel 模板缺少 <paper> 纸张配置" };
+    }
+    var rootAttrs = dlabels[0].attrs;
+    var p = papers[0].attrs;
+
+    var labelCfg = {
+      w: parseFloat(p.w) || 50,
+      h: parseFloat(p.h) || 30,
+      cols: clamp(parseInt(p.colcount, 10) || 1, 1, 3),
+      colGap: p.colspacing != null && p.colspacing !== "" ? (parseFloat(p.colspacing) || 0) : 2,
+      rowGap: p.rowspacing != null && p.rowspacing !== "" ? (parseFloat(p.rowspacing) || 0) : 2,
+      offsetX: parseFloat(p.horoffset) || 0,
+      offsetY: parseFloat(p.veroffset) || 0,
+      copies: 1,
+      color: false
+    };
+
+    var objs = findXmlTags(raw, "drawobj");
+    var items = [];
+    var skipped = 0;
+
+    function mapFontFamily(ff) {
+      var s = String(ff || "");
+      if (/narrow|窄/i.test(s)) return "narrow";
+      if (/simsun|song|宋|serif/i.test(s)) return "serif";
+      if (/consolas|courier|mono/i.test(s)) return "mono";
+      return "sans";
+    }
+    function mapAlign(a) {
+      var k = String(a != null ? a : "1");
+      if (k === "0") return "left";
+      if (k === "2" || k === "4") return "right";
+      return "center";
+    }
+    function normImgSrc(b64OrUrl) {
+      var s = String(b64OrUrl || "").trim();
+      if (!s) return "";
+      if (/^data:image\//i.test(s)) return s;
+      var mime = s.indexOf("/9j/") === 0 ? "image/jpeg" : "image/png";
+      return "data:" + mime + ";base64," + s;
+    }
+
+    objs.forEach(function (obj, idx) {
+      var a = obj.attrs;
+      var textNodes = findXmlTags(obj.body, "text").map(function (t) { return t.attrs; });
+      var textVal = textNodes.map(function (tn) {
+        var ds = tn.datasource != null ? String(tn.datasource) : "0";
+        var dbCol = String(tn.dbfieldname || "").trim();
+        if (dbCol && ds !== "0") return "{" + dbCol + "}";
+        if (tn.value != null && tn.value !== "") return tn.value;
+        if (tn.customvalue != null && tn.customvalue !== "") return tn.customvalue;
+        return tn.sourcetext || "";
+      }).join("");
+
+      var x = parseFloat(a.l) || 0;
+      var y = parseFloat(a.t) || 0;
+      var w = Math.max(1, parseFloat(a.w) || 20);
+      var h = Math.max(0.5, parseFloat(a.h) || 5);
+      var deg = (((Math.round(parseFloat(a.rotate) || 0) % 360) + 360) % 360);
+      var rot = (Math.round(deg / 90) * 90) % 360;
+      var fontSize = clamp(parseFloat(a.fontsize) || 10, 4, 72);
+      var fontFamily = mapFontFamily(a.fontfamily);
+      var align = mapAlign(a.alignment);
+      var bold = a.fontbold === "true";
+      var invert = a.blackground === "true";
+      var locked = a.lock === "true";
+      var z = parseFloat(a.zvalue);
+      var zOrder = isFinite(z) ? z : idx;
+
+      var bcTypeRaw = String(a.barcodetype || "");
+      var itType = String(a.itemtype || "");
+      var imgRaw = a.imagedata || a.picdata || a.imgdata || a.image || "";
+      if (!imgRaw && obj.body) {
+        var imgTags = findXmlTags(obj.body, "imagedata");
+        if (imgTags.length && imgTags[0].body) imgRaw = imgTags[0].body;
+      }
+
+      var el = null;
+      if (itType === "7" || (bcTypeRaw && !/qr/i.test(bcTypeRaw))) {
+        var bType = /39/.test(bcTypeRaw) ? "code39" : (/ean[-_ ]?13/i.test(bcTypeRaw) ? "ean13" : "code128");
+        var showText = a.textposition !== "2" && a.textposition !== "-1" && String(a.textposition || "").toLowerCase() !== "none";
+        el = {
+          type: "barcode",
+          x: x, y: y, w: w, h: h,
+          text: textVal || "X000EXAMPLE",
+          barcodeType: bType,
+          showText: showText,
+          fontSize: fontSize,
+          fontFamily: fontFamily,
+          bold: bold,
+          align: align,
+          rotate: rot,
+          locked: locked
+        };
+      } else if (itType === "8" || /qr/i.test(bcTypeRaw) || a.qrtype != null || a.errorcorrection != null) {
+        var eccRaw = String(a.ecc || a.errorcorrection || a.errorlevel || "M").toUpperCase();
+        var eccMap = { "0": "L", "1": "M", "2": "Q", "3": "H" };
+        var qrEcc = VALID_ECC[eccRaw] ? eccRaw : (eccMap[eccRaw] || "M");
+        el = {
+          type: "qrcode",
+          x: x, y: y, w: w, h: h,
+          text: textVal || "https://example.com",
+          qrEcc: qrEcc,
+          rotate: rot,
+          locked: locked
+        };
+      } else if (imgRaw) {
+        var imgSrc = normImgSrc(imgRaw);
+        if (imgSrc) {
+          el = { type: "image", x: x, y: y, w: w, h: h, src: imgSrc, rotate: rot, locked: locked };
+        }
+      } else if (itType === "5" || textNodes.length > 0) {
+        el = {
+          type: "text",
+          x: x, y: y, w: w, h: h,
+          text: textVal,
+          fontSize: fontSize,
+          fontFamily: fontFamily,
+          autoFit: true,
+          bold: bold,
+          invert: invert,
+          align: align,
+          valign: "middle",
+          rotate: rot,
+          locked: locked
+        };
+      } else if (itType === "0" || itType === "1" || itType === "2" || itType === "3" || a.linewidth != null || a.linetype != null) {
+        var shape = "rect";
+        if (a.linetype != null || itType === "1" || (h <= 1.2 && w > 5)) shape = "line";
+        else if (w <= 1.2 && h > 5) shape = "vline";
+        else if (a.ellipse === "true") shape = "ellipse";
+        else if (parseFloat(a.arcpercent) > 0 && itType === "2") shape = "round";
+        el = {
+          type: "shape",
+          x: x, y: y, w: w, h: h,
+          shape: shape,
+          strokeWidth: clamp(parseFloat(a.linewidth || a.thickness) || (shape === "line" ? h : 0.4), 0.1, 5),
+          fill: (a.blackground === "true" || a.fill === "true") ? "solid" : "none",
+          rotate: rot,
+          locked: locked
+        };
+      } else {
+        skipped++;
+      }
+
+      if (el) {
+        items.push({ z: zOrder, idx: idx, el: el });
+      }
+    });
+
+    items.sort(function (a, b) { return a.z !== b.z ? (a.z - b.z) : (a.idx - b.idx); });
+    var rawDoc = {
+      label: labelCfg,
+      elements: items.map(function (it) { return it.el; })
+    };
+
+    var usedPreviewFallback = false;
+    if (!rawDoc.elements.length && rootAttrs.previewimage) {
+      var prevSrc = normImgSrc(rootAttrs.previewimage);
+      if (prevSrc) {
+        rawDoc.elements.push({ type: "image", x: 0, y: 0, w: labelCfg.w, h: labelCfg.h, src: prevSrc });
+        usedPreviewFallback = true;
+      }
+    }
+    if (!rawDoc.elements.length) {
+      return { doc: null, skipped: skipped, usedPreviewFallback: false, error: "DLabel 模板中没有识别到可导入的标签元素" };
+    }
+
+    var norm = validateAndNormalizeTemplate(rawDoc);
+    if (norm.error) {
+      return { doc: null, skipped: skipped, usedPreviewFallback: usedPreviewFallback, error: norm.error };
+    }
+    return {
+      doc: norm.doc,
+      version: rootAttrs.version || "",
+      skipped: skipped,
+      usedPreviewFallback: usedPreviewFallback,
+      error: null
+    };
+  }
+
   return {
     MAX_ROW_QTY: MAX_ROW_QTY,
     MAX_BATCH_LABELS: MAX_BATCH_LABELS,
@@ -980,6 +1254,7 @@
     cropPhysicalMm: cropPhysicalMm,
     mergePdfTextItems: mergePdfTextItems,
     buildPdfElementsAndBatch: buildPdfElementsAndBatch,
-    matchElementsByText: matchElementsByText
+    matchElementsByText: matchElementsByText,
+    parseDLabelXML: parseDLabelXML
   };
 });
