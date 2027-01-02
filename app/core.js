@@ -236,7 +236,7 @@
   function r2(v) { return Math.round(v * 100) / 100; }
 
   var FONT_FAMILIES = {
-    narrow: "'Bahnschrift Condensed','Arial Narrow','Liberation Sans Narrow','Noto Sans Condensed','Arial','Microsoft YaHei',sans-serif",
+    narrow: "'Arial Narrow','Liberation Sans Narrow','Noto Sans Condensed','Bahnschrift Condensed','Arial','Microsoft YaHei',sans-serif",
     sans: "'Microsoft YaHei','PingFang SC','Segoe UI',sans-serif",
     serif: "'SimSun','Songti SC','Noto Serif CJK SC',serif",
     mono: "Consolas,'Courier New',monospace"
@@ -520,21 +520,29 @@
       }
       return w * pt * 25.4 / 72;
     };
+    var minScaleX = 0.42;
     var widest = Math.max.apply(null, lines.map(function (l) { return measure(l, base, el); }).concat([0.1]));
     if (widest <= boxW) return { size: base, scaleX: 1, text: text };
-    var ratio = boxW / widest;
-    var size = Math.max(7, Math.round(base * Math.max(0.72, Math.sqrt(ratio)) * 10) / 10);
-    if (size > base) size = base;
-    var actualWidest = Math.max.apply(null, lines.map(function (l) { return measure(l, size, el); }).concat([0.1]));
-    var scaleX = Math.min(1, boxW / actualWidest);
+
+    /* 优先保持字号高度，仅横向压缩（scaleX）适应宽度 */
+    var size = base;
+    var scaleX = boxW / widest;
+    if (scaleX < minScaleX) {
+      var minSize = Math.max(7, Math.round(base * 0.65 * 10) / 10);
+      if (minSize > base) minSize = base;
+      size = Math.max(minSize, Math.round(base * (scaleX / minScaleX) * 10) / 10);
+      var actualWidest = Math.max.apply(null, lines.map(function (l) { return measure(l, size, el); }).concat([0.1]));
+      scaleX = Math.min(1, boxW / actualWidest);
+    }
+
     var out = text;
-    if (scaleX < 0.5 && lines.length === 1) {
-      var keep = Math.max(8, Math.floor(text.length * (0.5 / scaleX) * 0.98));
+    if (scaleX < minScaleX && lines.length === 1) {
+      var keep = Math.max(8, Math.floor(text.length * (minScaleX / scaleX) * 0.98));
       while (keep > 8) {
         var head = Math.ceil(keep * 0.55), tail = keep - head;
         out = text.slice(0, head) + "..." + text.slice(text.length - tail);
         scaleX = boxW / Math.max(0.1, measure(out, size, el));
-        if (scaleX >= 0.5) break;
+        if (scaleX >= minScaleX) break;
         keep -= 2;
       }
       scaleX = Math.min(1, scaleX);
