@@ -257,3 +257,79 @@ test("buildPdfElementsAndBatch merges fragments, filters crop, detects dynamic c
   assert.deepEqual(core.matchElementsByText(els, "汉昌", out.batchRows[0], out.batchRows), ["el2"]);
   assert.deepEqual(core.matchElementsByText(els, "MC-200ML", out.batchRows[0], out.batchRows), ["el3"]);
 });
+
+test("parseDLabelXML converts DLabel XML fields, entities, z-order, fallback, and rejects non-XML", () => {
+  const sampleXml = `<?xml version="1.0" encoding="utf-8"?>
+<DLabel version="3.2.8" source="pc">
+  <paper w="50" h="30" colcount="2" colspacing="2" rowspacing="1.5" horoffset="1" veroffset="0.5" />
+  <drawobj itemtype="5" l="25.6" t="23.7" w="22.2" h="4.5" fontsize="9" alignment="4" zvalue="3" blackground="true" lock="true">
+    <textlist><text value="Made in China" datasource="0" sourcetext="1" /></textlist>
+  </drawobj>
+  <drawobj itemtype="7" barcodetype="CODE_128" l="2.8" t="1.4" w="45.9" h="16.5" fontsize="9" textposition="0" zvalue="1">
+    <textlist><text value="X005CPJR5N" datasource="0" sourcetext="1" /></textlist>
+  </drawobj>
+  <drawobj itemtype="5" l="2.3" t="18.4" w="46.4" h="5.0" fontsize="10" alignment="3" zvalue="2" rotate="90">
+    <textlist><text value="New - Aobrodzo 27&quot; Tall &amp; Clean" datasource="0" sourcetext="0" /></textlist>
+  </drawobj>
+  <drawobj itemtype="5" l="2" t="25" w="20" h="4" fontsize="8" zvalue="4">
+    <textlist><text value="placeholder" datasource="1" dbfieldname="SKU" /></textlist>
+  </drawobj>
+  <drawobj itemtype="8" l="30" t="2" w="15" h="15" errorcorrection="H" zvalue="5">
+    <textlist><text value="https://example.com" datasource="0" /></textlist>
+  </drawobj>
+  <drawobj itemtype="0" l="1" t="1" w="48" h="28" linewidth="0.4" blackground="false" zvalue="6" />
+</DLabel>`;
+
+  const res = core.parseDLabelXML(sampleXml);
+  assert.equal(res.error, null);
+  assert.equal(res.version, "3.2.8");
+  assert.equal(res.doc.label.w, 50);
+  assert.equal(res.doc.label.h, 30);
+  assert.equal(res.doc.label.cols, 2);
+  assert.equal(res.doc.label.colGap, 2);
+  assert.equal(res.doc.label.rowGap, 1.5);
+  assert.equal(res.doc.label.offsetX, 1);
+  assert.equal(res.doc.label.offsetY, 0.5);
+  assert.equal(res.doc.elements.length, 6);
+
+  // Sorted by zvalue: 1 barcode, 2 text, 3 text, 4 bound text, 5 qrcode, 6 rect
+  const [bc, title, origin, bound, qr, box] = res.doc.elements;
+  assert.equal(bc.type, "barcode");
+  assert.equal(bc.text, "X005CPJR5N");
+  assert.equal(bc.barcodeType, "code128");
+  assert.equal(bc.showText, true);
+
+  assert.equal(title.type, "text");
+  assert.equal(title.text, 'New - Aobrodzo 27" Tall & Clean');
+  assert.equal(title.autoFit, true);
+  assert.equal(title.align, "center");
+  assert.equal(title.rotate, 90);
+
+  assert.equal(origin.type, "text");
+  assert.equal(origin.text, "Made in China");
+  assert.equal(origin.align, "right");
+  assert.equal(origin.invert, true);
+  assert.equal(origin.locked, true);
+
+  assert.equal(bound.text, "{SKU}");
+  assert.equal(qr.type, "qrcode");
+  assert.equal(qr.qrEcc, "H");
+  assert.equal(box.type, "shape");
+  assert.equal(box.shape, "rect");
+
+  const fallbackRes = core.parseDLabelXML('<DLabel version="3.2" previewimage="iVBORw0KGgo="><paper w="50" h="30" /></DLabel>');
+  assert.equal(fallbackRes.error, null);
+  assert.equal(fallbackRes.usedPreviewFallback, true);
+  assert.equal(fallbackRes.doc.elements.length, 1);
+  assert.equal(fallbackRes.doc.elements[0].type, "image");
+  assert.ok(fallbackRes.doc.elements[0].src.startsWith("data:image/png;base64,"));
+
+  const binaryErr = core.parseDLabelXML("PK\x03\x04encrypted-zip-payload");
+  assert.equal(binaryErr.doc, null);
+  assert.ok(binaryErr.error);
+
+  const noPaperErr = core.parseDLabelXML("<DLabel version=\"3.2\"></DLabel>");
+  assert.equal(noPaperErr.doc, null);
+  assert.ok(noPaperErr.error);
+});
+
