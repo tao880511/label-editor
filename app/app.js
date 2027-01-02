@@ -45,10 +45,10 @@
     return {
       label: { w: 50, h: 30, cols: cols || 2, colGap: 2, rowGap: 2, offsetX: 0, offsetY: 0, copies: 1, color: false },
       elements: [
-        newEl("barcode", { x: 0.6, y: 0.6, w: 48.8, h: 11.8, text: "{FNSKU}", fontSize: 13, showText: false }),
-        newEl("text", { x: 2, y: 12.6, w: 46, h: 5.8, text: "{FNSKU}", fontSize: 16, fontFamily: "narrow", align: "center", autoFit: true }),
-        newEl("text", { x: 1.5, y: 18.7, w: 47, h: 4.8, text: "{产品名}", fontSize: 12, fontFamily: "narrow", align: "center", autoFit: true }),
-        newEl("text", { x: 17, y: 23.8, w: 31.5, h: 5.4, text: "Made in China", fontSize: 14, fontFamily: "narrow", align: "right", autoFit: true })
+        newEl("barcode", { x: 0.8, y: 0.8, w: 48.4, h: 11.0, text: "{FNSKU}", fontSize: 13, showText: false }),
+        newEl("text", { x: 2, y: 12.1, w: 46, h: 5.3, text: "{FNSKU}", fontSize: 15, fontFamily: "narrow", align: "center", autoFit: true }),
+        newEl("text", { x: 1.0, y: 17.7, w: 48.0, h: 5.6, text: "{产品名}", fontSize: 12, fontFamily: "narrow", align: "center", autoFit: true }),
+        newEl("text", { x: 17, y: 23.7, w: 31.8, h: 5.4, text: "Made in China", fontSize: 13.5, fontFamily: "narrow", align: "right", autoFit: true })
       ]
     };
   }
@@ -1646,7 +1646,9 @@
     if (!d.label || d.label.w !== 50 || d.label.h !== 30 || d.elements.length !== 4) return false;
     var texts = d.elements.map(function (e) { return e.text; }).join("|");
     var sizes = d.elements.map(function (e) { return e.fontSize; }).join(",");
-    return texts === "{FNSKU}|X000EXAMPLE|{产品名}|Made in China" && sizes === "11,11,9,10";
+    var ys = d.elements.map(function (e) { return e.y; }).join(",");
+    if (texts === "{FNSKU}|X000EXAMPLE|{产品名}|Made in China" && sizes === "11,11,9,10") return true;
+    return texts === "{FNSKU}|{FNSKU}|{产品名}|Made in China" && sizes === "13,16,12,14" && ys === "0.6,12.6,18.7,23.8";
   }
 
   (function init() {

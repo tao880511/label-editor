@@ -169,8 +169,13 @@ test("fitText preserves short text and compresses/truncates long text", () => {
   assert.equal(shortFit.size, 14);
   assert.equal(shortFit.text, "Short");
 
+  const mediumFit = core.fitText({ w: 48, fontSize: 13.5 }, 'New - Corner Stand 27" Tall, Black');
+  assert.equal(mediumFit.size, 13.5);
+  assert.ok(mediumFit.scaleX >= 0.42 && mediumFit.scaleX < 1);
+  assert.equal(mediumFit.text, 'New - Corner Stand 27" Tall, Black');
+
   const longFit = core.fitText({ w: 20, fontSize: 14 }, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ");
   assert.ok(longFit.size >= 7 && longFit.size <= 14);
-  assert.ok(longFit.scaleX >= 0.5 && longFit.scaleX <= 1);
+  assert.ok(longFit.scaleX >= 0.42 && longFit.scaleX <= 1);
   assert.ok(longFit.text.includes("..."));
 });

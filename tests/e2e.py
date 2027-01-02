@@ -240,8 +240,55 @@ def run():
         assert page.locator("#btnPreviewPrint").is_disabled()
         page.keyboard.press("Escape")
 
+        # 17. Single-line autofit: increasing fontSize raises vertical glyph height without wrapping or overflow
+        page.click("#btnAmazon")
+        page.wait_for_timeout(150)
+        page.locator("#labelCanvas .el").nth(2).click()
+        page.locator("#elText").fill('New - Corner Plant Stand 27" Tall, Black Metal')
+        page.locator("#elText").dispatch_event("change")
+        page.wait_for_timeout(100)
+        m1 = page.evaluate("""() => {
+          const el = window._labelApp.getDoc().elements[2];
+          const div = document.querySelector(`[data-id="${el.id}"]`);
+          const span = div.querySelector("span");
+          const dr = div.getBoundingClientRect();
+          const sr = span.getBoundingClientRect();
+          const cs = getComputedStyle(span);
+          return {
+            fs: parseFloat(cs.fontSize),
+            whiteSpace: cs.whiteSpace,
+            transform: span.style.transform || "",
+            divW: dr.width, spanW: sr.width, spanH: sr.height
+          };
+        }""")
+        assert m1["whiteSpace"] == "pre", f"Unexpected whiteSpace: {m1}"
+        assert m1["spanW"] <= m1["divW"] + 0.5, f"Autofit overflowed before resize: {m1}"
+        assert m1["spanH"] <= m1["fs"] * 1.45, f"Wrapped into multiple lines: {m1}"
+
+        page.locator("#elFont").fill("13.5")
+        page.locator("#elFont").dispatch_event("change")
+        page.wait_for_timeout(100)
+        m2 = page.evaluate("""() => {
+          const el = window._labelApp.getDoc().elements[2];
+          const div = document.querySelector(`[data-id="${el.id}"]`);
+          const span = div.querySelector("span");
+          const dr = div.getBoundingClientRect();
+          const sr = span.getBoundingClientRect();
+          const cs = getComputedStyle(span);
+          return {
+            fs: parseFloat(cs.fontSize),
+            whiteSpace: cs.whiteSpace,
+            transform: span.style.transform || "",
+            divW: dr.width, spanW: sr.width, spanH: sr.height
+          };
+        }""")
+        assert m2["fs"] > m1["fs"] * 1.05, f"Font height did not increase as expected: before={m1}, after={m2}"
+        assert "scaleX(" in m2["transform"], f"Expected scaleX horizontal compression: {m2}"
+        assert m2["spanW"] <= m2["divW"] + 0.5, f"Autofit overflowed after fontSize bump: {m2}"
+        assert m2["spanH"] <= m2["fs"] * 1.45, f"Text wrapped after fontSize bump: {m2}"
+
         assert not errors, f"Runtime errors detected: {errors}"
-        print("E2E OK: 8 PDF pages, barcode/QR/placeholder block, bad template reject, batch caps, GBK CSV, multi-sheet Excel, 0 errors!")
+        print("E2E OK: 8 PDF pages, single-line font height, barcode/QR/placeholder block, bad template reject, batch caps, GBK CSV, multi-sheet Excel, 0 errors!")
         browser.close()
 
 
