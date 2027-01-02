@@ -1,10 +1,10 @@
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("./vendor/qrcode.js"));
+    module.exports = factory(require("./vendor/qrcode.js"), require("./vendor/bwip-js-min.js"));
   } else {
-    root.LabelCore = factory(root.qrcode);
+    root.LabelCore = factory(root.qrcode, root.bwipjs);
   }
-})(typeof self !== "undefined" ? self : this, function (qrcodeLib) {
+})(typeof self !== "undefined" ? self : this, function (qrcodeLib, bwipjsLib) {
   "use strict";
 
   /* ================= Code 128 ================= */
@@ -108,7 +108,7 @@
     return bits;
   }
 
-  /* ================= EAN-13 ================= */
+  /* ================= EAN-13 / UPC-A / EAN-8 ================= */
   var EAN_L = [
     "0001101", "0011001", "0010011", "0111101", "0100011",
     "0110001", "0101111", "0111011", "0110111", "0001011"
@@ -128,6 +128,22 @@
     var sum = 0;
     for (var i = 0; i < 12; i++) {
       sum += (i % 2 === 0 ? 1 : 3) * parseInt(digits12[i], 10);
+    }
+    return (10 - (sum % 10)) % 10;
+  }
+
+  function upcaCheckDigit(digits11) {
+    var sum = 0;
+    for (var i = 0; i < 11; i++) {
+      sum += (i % 2 === 0 ? 3 : 1) * parseInt(digits11[i], 10);
+    }
+    return (10 - (sum % 10)) % 10;
+  }
+
+  function ean8CheckDigit(digits7) {
+    var sum = 0;
+    for (var i = 0; i < 7; i++) {
+      sum += (i % 2 === 0 ? 3 : 1) * parseInt(digits7[i], 10);
     }
     return (10 - (sum % 10)) % 10;
   }
@@ -173,23 +189,82 @@
       '<g fill="#000">' + rects + "</g></svg>";
   }
 
+  function renderBwipSVG(bcid, text, opts) {
+    if (!bwipjsLib || typeof bwipjsLib.toSVG !== "function") {
+      return { svg: null, modulesX: 0, modulesY: 0, error: "工业条码引擎 (bwip-js) 未加载" };
+    }
+    try {
+      var svg = bwipjsLib.toSVG(Object.assign({
+        bcid: bcid,
+        text: text,
+        scale: 1,
+        includetext: false
+      }, opts || {}));
+      var m = svg.match(/viewBox="[^"]*?\b(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)"/);
+      var modX = m ? parseFloat(m[1]) : 0;
+      var modY = m ? parseFloat(m[2]) : 0;
+      var aspect = (opts && opts.preserveAspectRatio) || "none";
+      svg = svg.replace("<svg ", '<svg preserveAspectRatio="' + aspect + '" shape-rendering="crispEdges" ');
+      return { svg: svg, modulesX: modX, modulesY: modY, error: null };
+    } catch (err) {
+      return { svg: null, modulesX: 0, modulesY: 0, error: (err && err.message) ? String(err.message) : "条码编码失败" };
+    }
+  }
+
   function barcodeRenderInfo(text, barcodeType) {
     var type = barcodeType || "code128";
     var raw = String(text == null ? "" : text).trim();
-    if (!raw) return { svg: null, displayText: "", error: "条码内容为空" };
+    if (!raw) return { svg: null, displayText: "", modulesX: 0, modulesY: 0, is2D: false, error: "条码内容为空" };
     if (type === "code39") {
       var b39 = encodeCode39Bits(raw);
-      if (!b39) return { svg: null, displayText: raw, error: "Code39 仅支持 0-9 A-Z - . 空格 $ / + %" };
-      return { svg: bitsToBarcodeSVG(b39, 10), displayText: raw.toUpperCase(), error: null };
+      if (!b39) return { svg: null, displayText: raw, modulesX: 0, modulesY: 0, is2D: false, error: "Code39 仅支持 0-9 A-Z - . 空格 $ / + %" };
+      return { svg: bitsToBarcodeSVG(b39, 10), displayText: raw.toUpperCase(), modulesX: b39.length + 20, modulesY: 1, is2D: false, error: null };
     }
     if (type === "ean13") {
       var ean = encodeEAN13Bits(raw);
-      if (!ean) return { svg: null, displayText: raw, error: "EAN-13 需 12 位数字或校验正确的 13 位数字" };
-      return { svg: bitsToBarcodeSVG(ean.bits, 10), displayText: ean.code, error: null };
+      if (!ean) return { svg: null, displayText: raw, modulesX: 0, modulesY: 0, is2D: false, error: "EAN-13 需 12 位数字或校验正确的 13 位数字" };
+      return { svg: bitsToBarcodeSVG(ean.bits, 10), displayText: ean.code, modulesX: ean.bits.length + 20, modulesY: 1, is2D: false, error: null };
+    }
+    if (type === "upca") {
+      if (!/^\d{11,12}$/.test(raw)) return { svg: null, displayText: raw, modulesX: 0, modulesY: 0, is2D: false, error: "UPC-A 需 11 位数字或校验正确的 12 位数字" };
+      var uCheck = upcaCheckDigit(raw.slice(0, 11));
+      if (raw.length === 12 && parseInt(raw[11], 10) !== uCheck) {
+        return { svg: null, displayText: raw, modulesX: 0, modulesY: 0, is2D: false, error: "UPC-A 第 12 位校验数字不正确（应为 " + uCheck + "）" };
+      }
+      var fullUpc = raw.slice(0, 11) + String(uCheck);
+      var upRes = renderBwipSVG("upca", fullUpc, { paddingwidth: 10, paddingheight: 0, preserveAspectRatio: "none" });
+      return { svg: upRes.svg, displayText: fullUpc, modulesX: upRes.modulesX || 115, modulesY: 1, is2D: false, error: upRes.error };
+    }
+    if (type === "ean8") {
+      if (!/^\d{7,8}$/.test(raw)) return { svg: null, displayText: raw, modulesX: 0, modulesY: 0, is2D: false, error: "EAN-8 需 7 位数字或校验正确的 8 位数字" };
+      var e8Check = ean8CheckDigit(raw.slice(0, 7));
+      if (raw.length === 8 && parseInt(raw[7], 10) !== e8Check) {
+        return { svg: null, displayText: raw, modulesX: 0, modulesY: 0, is2D: false, error: "EAN-8 第 8 位校验数字不正确（应为 " + e8Check + "）" };
+      }
+      var fullEan8 = raw.slice(0, 7) + String(e8Check);
+      var e8Res = renderBwipSVG("ean8", fullEan8, { paddingwidth: 10, paddingheight: 0, preserveAspectRatio: "none" });
+      return { svg: e8Res.svg, displayText: fullEan8, modulesX: e8Res.modulesX || 87, modulesY: 1, is2D: false, error: e8Res.error };
+    }
+    if (type === "itf") {
+      if (!/^\d+$/.test(raw) || raw.length < 2 || raw.length % 2 !== 0) {
+        return { svg: null, displayText: raw, modulesX: 0, modulesY: 0, is2D: false, error: "ITF / ITF-14 需偶数位纯数字（至少 2 位，不自动补零）" };
+      }
+      var itfRes = renderBwipSVG("interleaved2of5", raw, { paddingwidth: 10, paddingheight: 0, preserveAspectRatio: "none" });
+      return { svg: itfRes.svg, displayText: raw, modulesX: itfRes.modulesX, modulesY: 1, is2D: false, error: itfRes.error };
+    }
+    if (type === "pdf417") {
+      var pRes = renderBwipSVG("pdf417", raw, { paddingwidth: 2, paddingheight: 2, preserveAspectRatio: "none" });
+      if (!pRes.svg) return { svg: null, displayText: raw, modulesX: 0, modulesY: 0, is2D: true, square: false, error: "PDF417 编码失败：" + pRes.error };
+      return { svg: pRes.svg, displayText: raw, modulesX: pRes.modulesX, modulesY: pRes.modulesY, is2D: true, square: false, error: null };
+    }
+    if (type === "datamatrix") {
+      var dRes = renderBwipSVG("datamatrix", raw, { paddingwidth: 2, paddingheight: 2, preserveAspectRatio: "xMidYMid meet" });
+      if (!dRes.svg) return { svg: null, displayText: raw, modulesX: 0, modulesY: 0, is2D: true, square: true, error: "Data Matrix 编码失败：" + dRes.error };
+      return { svg: dRes.svg, displayText: raw, modulesX: dRes.modulesX, modulesY: dRes.modulesY, is2D: true, square: true, error: null };
     }
     var b128 = code128Bits(raw);
-    if (!b128) return { svg: null, displayText: raw, error: "条码仅支持英文/数字/ASCII 符号" };
-    return { svg: bitsToBarcodeSVG(b128, 10), displayText: raw, error: null };
+    if (!b128) return { svg: null, displayText: raw, modulesX: 0, modulesY: 0, is2D: false, error: "条码仅支持英文/数字/ASCII 符号" };
+    return { svg: bitsToBarcodeSVG(b128, 10), displayText: raw, modulesX: b128.length + 20, modulesY: 1, is2D: false, error: null };
   }
 
   function barcodeSVG(text, barcodeType) {
@@ -198,7 +273,7 @@
 
   function qrRenderInfo(text, ecc) {
     var raw = String(text == null ? "" : text);
-    if (!raw.trim()) return { svg: null, error: "二维码内容为空" };
+    if (!raw.trim()) return { svg: null, modulesX: 0, modulesY: 0, is2D: true, square: true, error: "二维码内容为空" };
     try {
       var level = (ecc === "L" || ecc === "M" || ecc === "Q" || ecc === "H") ? ecc : "M";
       var qr = qrcodeLib(0, level);
@@ -213,10 +288,14 @@
       return {
         svg: '<svg viewBox="-4 -4 ' + (n + 8) + " " + (n + 8) + '" preserveAspectRatio="xMidYMid meet" shape-rendering="crispEdges">' +
           '<g fill="#000">' + rects + "</g></svg>",
+        modulesX: n + 8,
+        modulesY: n + 8,
+        is2D: true,
+        square: true,
         error: null
       };
     } catch (e) {
-      return { svg: null, error: "二维码内容太长（超出当前容错级别容量）" };
+      return { svg: null, modulesX: 0, modulesY: 0, is2D: true, square: true, error: "二维码内容太长（超出当前容错级别容量）" };
     }
   }
 
@@ -274,7 +353,7 @@
   function extractPlaceholders(elements) {
     var seen = {}, list = [];
     (elements || []).forEach(function (el) {
-      if (!el || el.type === "image" || el.type === "shape") return;
+      if (!el || el.visible === false || el.type === "image" || el.type === "shape") return;
       var str = String(el.text || "");
       var re = /\{([^{}]+)\}/g, m;
       while ((m = re.exec(str)) !== null) {
@@ -328,7 +407,53 @@
     return inspectQty(row).qty;
   }
 
-  function validatePrintElements(elements, rowEntries, dataCols) {
+  function inspectBarcodeDotWidth(el, info, printerDpi) {
+    if (!el || !info || !info.svg || !(el.w > 0 && el.h > 0)) return { ok: true };
+    var dpi = printerDpi === 300 ? 300 : 203;
+    var dotMm = 25.4 / dpi;
+    var rot = ((el.rotate || 0) % 360 + 360) % 360;
+    var effW = (rot === 90 || rot === 270) ? el.h : el.w;
+    var effH = (rot === 90 || rot === 270) ? el.w : el.h;
+    if (el.type === "qrcode" || (info.is2D && info.square)) {
+      var modCount = info.modulesX || 29;
+      var modMm = Math.min(effW, effH) / modCount;
+      var dots2D = modMm / dotMm;
+      if (modMm < dotMm * 0.95) {
+        return {
+          ok: false, moduleMm: modMm, dots: dots2D, minMm: dotMm,
+          error: "二维码单元仅 " + modMm.toFixed(3) + "mm（不足 " + dpi + " DPI 最小 1 点 " + dotMm.toFixed(3) + "mm），打印会粘连无法识别"
+        };
+      }
+      return { ok: true, moduleMm: modMm, dots: dots2D, minMm: dotMm };
+    }
+    if (info.is2D) {
+      var modX = effW / Math.max(1, info.modulesX || 1);
+      var modY = effH / Math.max(1, info.modulesY || 1);
+      var minDim = Math.min(modX, modY);
+      var dotsR = minDim / dotMm;
+      if (minDim < dotMm * 0.95) {
+        return {
+          ok: false, moduleMm: minDim, dots: dotsR, minMm: dotMm,
+          error: "二维条码单元仅 " + minDim.toFixed(3) + "mm（不足 " + dpi + " DPI 最小 1 点），请拉大尺寸或缩短内容"
+        };
+      }
+      return { ok: true, moduleMm: minDim, dots: dotsR, minMm: dotMm };
+    }
+    var mods = info.modulesX || 0;
+    if (!mods) return { ok: true };
+    var barMm = effW / mods;
+    var barDots = barMm / dotMm;
+    if (barMm < dotMm * 0.95) {
+      return {
+        ok: false, moduleMm: barMm, dots: barDots, minMm: dotMm,
+        error: "条码单条仅 " + barMm.toFixed(3) + "mm（不足 " + dpi + " DPI 最小 1 点 " + dotMm.toFixed(3) + "mm），热敏打印会粘连无法扫码"
+      };
+    }
+    return { ok: true, moduleMm: barMm, dots: barDots, minMm: dotMm };
+  }
+
+  function validatePrintElements(elements, rowEntries, dataCols, opts) {
+    var printerDpi = (opts && opts.printerDpi === 300) ? 300 : 203;
     var errors = [];
     if (Array.isArray(dataCols) && dataCols.length > 0) {
       var unbound = findUnboundPlaceholders(elements, dataCols);
@@ -343,7 +468,7 @@
     }
 
     var checkEls = (elements || []).filter(function (el) {
-      return el && (el.type === "barcode" || el.type === "qrcode");
+      return el && el.visible !== false && (el.type === "barcode" || el.type === "qrcode");
     });
     if (!checkEls.length) return { ok: errors.length === 0, errors: errors };
 
@@ -360,6 +485,17 @@
               barcodeType: el.barcodeType || "code128",
               error: info.error
             });
+          } else {
+            var dw = inspectBarcodeDotWidth(el, info, printerDpi);
+            if (!dw.ok) {
+              errors.push({
+                kind: "barcode",
+                rowNum: entry.rowNum,
+                text: val,
+                barcodeType: el.barcodeType || "code128",
+                error: dw.error
+              });
+            }
           }
         } else if (el.type === "qrcode") {
           var qInfo = qrRenderInfo(val, el.qrEcc);
@@ -370,6 +506,16 @@
               text: val,
               error: qInfo.error
             });
+          } else {
+            var qdw = inspectBarcodeDotWidth(el, qInfo, printerDpi);
+            if (!qdw.ok) {
+              errors.push({
+                kind: "qrcode",
+                rowNum: entry.rowNum,
+                text: val,
+                error: qdw.error
+              });
+            }
           }
         }
       });
@@ -385,7 +531,7 @@
   var VALID_ALIGN = { left: 1, center: 1, right: 1 };
   var VALID_VALIGN = { top: 1, middle: 1, bottom: 1 };
   var VALID_FONTS = { narrow: 1, sans: 1, serif: 1, mono: 1 };
-  var VALID_BARCODE = { code128: 1, code39: 1, ean13: 1 };
+  var VALID_BARCODE = { code128: 1, code39: 1, ean13: 1, upca: 1, ean8: 1, itf: 1, pdf417: 1, datamatrix: 1 };
   var VALID_ECC = { L: 1, M: 1, Q: 1, H: 1 };
   var VALID_SHAPES = { rect: 1, round: 1, ellipse: 1, line: 1, vline: 1 };
 
@@ -433,7 +579,8 @@
       offsetX: r2(clamp(offsetX, -15, 15)),
       offsetY: r2(clamp(offsetY, -15, 15)),
       copies: clamp(Math.round(copies), 1, 999),
-      color: !!L.color
+      color: !!L.color,
+      printerDpi: Number(L.printerDpi) === 300 ? 300 : 203
     };
 
     var normElements = [];
@@ -496,11 +643,14 @@
         src: src,
         srcKey: (e.type === "image" && typeof e.srcKey === "string" && e.srcKey.trim()) ? e.srcKey.trim() : "",
         crisp: e.type === "image" ? !!e.crisp : false,
+        imageFit: (e.type === "image" && (e.imageFit === "cover" || e.imageFit === "stretch")) ? e.imageFit : "contain",
+        threshold: (e.threshold != null && isFinite(Number(e.threshold))) ? clamp(Math.round(Number(e.threshold)), 40, 235) : 150,
         shape: VALID_SHAPES[e.shape] ? e.shape : "rect",
         strokeWidth: r2(clamp(strokeWidth, 0.1, 5)),
         fill: e.fill === "solid" ? "solid" : "none",
         rotate: rot,
-        locked: !!e.locked
+        locked: !!e.locked,
+        visible: e.visible === false ? false : true
       });
     }
 
@@ -1157,7 +1307,14 @@
 
       var el = null;
       if (itType === "7" || (bcTypeRaw && !/qr/i.test(bcTypeRaw))) {
-        var bType = /39/.test(bcTypeRaw) ? "code39" : (/ean[-_ ]?13/i.test(bcTypeRaw) ? "ean13" : "code128");
+        var bType = "code128";
+        if (/39/.test(bcTypeRaw)) bType = "code39";
+        else if (/ean[-_ ]?13/i.test(bcTypeRaw)) bType = "ean13";
+        else if (/ean[-_ ]?8/i.test(bcTypeRaw)) bType = "ean8";
+        else if (/upc[-_ ]?a?/i.test(bcTypeRaw)) bType = "upca";
+        else if (/itf|2of5|2_?5/i.test(bcTypeRaw)) bType = "itf";
+        else if (/pdf[-_ ]?417/i.test(bcTypeRaw)) bType = "pdf417";
+        else if (/data[-_ ]?matrix|^dm$/i.test(bcTypeRaw)) bType = "datamatrix";
         var showText = a.textposition !== "2" && a.textposition !== "-1" && String(a.textposition || "").toLowerCase() !== "none";
         el = {
           type: "barcode",
@@ -1259,6 +1416,140 @@
     };
   }
 
+  /* ================= ZPL II 纯黑白位图指令导出 (^GFA RLE) ================= */
+  function zplRepeatPrefix(count) {
+    var s = "";
+    while (count >= 20) {
+      var k = Math.min(20, Math.floor(count / 20));
+      s += String.fromCharCode(102 + k); // 'g'(103)=20 .. 'z'(122)=400
+      count -= k * 20;
+    }
+    if (count > 0) {
+      s += String.fromCharCode(70 + count); // 'G'(71)=1 .. 'Y'(89)=19
+    }
+    return s;
+  }
+
+  function encodeZplHexRLE(packedBytes, bytesPerRow, heightPx) {
+    var rowNibbles = bytesPerRow * 2;
+    var out = "";
+    var prevRow = "";
+    for (var y = 0; y < heightPx; y++) {
+      var row = "";
+      var rowOff = y * bytesPerRow;
+      for (var b = 0; b < bytesPerRow; b++) {
+        var v = packedBytes[rowOff + b] || 0;
+        var h = v.toString(16).toUpperCase();
+        row += h.length < 2 ? ("0" + h) : h;
+      }
+      if (y > 0 && row === prevRow) {
+        out += ":";
+        continue;
+      }
+      prevRow = row;
+      var i = 0;
+      var rowOut = "";
+      while (i < rowNibbles) {
+        var ch = row[i];
+        var j = i + 1;
+        while (j < rowNibbles && row[j] === ch) j++;
+        var run = j - i;
+        if (j === rowNibbles && ch === "0") {
+          rowOut += ",";
+          break;
+        }
+        if (j === rowNibbles && ch === "F") {
+          rowOut += "!";
+          break;
+        }
+        if (run === 1) rowOut += ch;
+        else rowOut += zplRepeatPrefix(run) + ch;
+        i = j;
+      }
+      out += rowOut;
+    }
+    return out;
+  }
+
+  function decodeZplHexRLE(rle, bytesPerRow, heightPx) {
+    var rowNibbles = bytesPerRow * 2;
+    var hex = "";
+    var rowHex = "";
+    var prevRow = "0".repeat(rowNibbles);
+    var rep = 0;
+    for (var i = 0; i < rle.length; i++) {
+      var ch = rle[i];
+      var code = ch.charCodeAt(0);
+      if (ch === "\r" || ch === "\n" || ch === " ") continue;
+      if (ch === ":") {
+        rowHex = prevRow;
+        hex += rowHex;
+        rowHex = "";
+        rep = 0;
+        continue;
+      }
+      if (ch === "," || ch === "!") {
+        var fill = ch === "," ? "0" : "F";
+        var rem = rowNibbles - rowHex.length;
+        if (rem > 0) rowHex += fill.repeat(rem);
+        prevRow = rowHex;
+        hex += rowHex;
+        rowHex = "";
+        rep = 0;
+        continue;
+      }
+      if (code >= 71 && code <= 89) {
+        rep += (code - 70);
+        continue;
+      }
+      if (code >= 103 && code <= 122) {
+        rep += (code - 102) * 20;
+        continue;
+      }
+      var n = rep > 0 ? rep : 1;
+      rep = 0;
+      rowHex += ch.repeat(n);
+      while (rowHex.length >= rowNibbles) {
+        var slice = rowHex.slice(0, rowNibbles);
+        prevRow = slice;
+        hex += slice;
+        rowHex = rowHex.slice(rowNibbles);
+      }
+    }
+    var out = new Uint8Array(bytesPerRow * heightPx);
+    for (var p = 0; p < out.length; p++) {
+      out[p] = parseInt(hex.substr(p * 2, 2) || "00", 16);
+    }
+    return out;
+  }
+
+  function buildZplFromRGBA(rgbaData, widthPx, heightPx, opts) {
+    var w = Math.max(2, Math.round(Number(widthPx) || 2));
+    var h = Math.max(1, Math.round(Number(heightPx) || 1));
+    var threshold = (opts && opts.threshold != null) ? opts.threshold : 150;
+    var copies = clamp(Math.round(Number(opts && opts.copies) || 1), 1, 999);
+    var bytesPerRow = Math.ceil(w / 8);
+    var totalBytes = bytesPerRow * h;
+    var packed = new Uint8Array(totalBytes);
+    for (var y = 0; y < h; y++) {
+      var rowOff = y * bytesPerRow;
+      var pxRow = y * w;
+      for (var x = 0; x < w; x++) {
+        var o = (pxRow + x) * 4;
+        var a = rgbaData[o + 3];
+        if (a === 0) continue;
+        var lum = 0.299 * rgbaData[o] + 0.587 * rgbaData[o + 1] + 0.114 * rgbaData[o + 2];
+        var eff = 255 - (a / 255) * (255 - lum);
+        if (eff <= threshold) {
+          packed[rowOff + (x >> 3)] |= (0x80 >> (x & 7));
+        }
+      }
+    }
+    var rle = encodeZplHexRLE(packed, bytesPerRow, h);
+    return "^XA\n^MMT\n^PW" + w + "\n^LL" + h + "\n^LH0,0\n^FO0,0^GFA," +
+      totalBytes + "," + totalBytes + "," + bytesPerRow + "," + rle + "^FS\n^PQ" + copies + ",0,1,Y\n^XZ\n";
+  }
+
   return {
     MAX_ROW_QTY: MAX_ROW_QTY,
     MAX_BATCH_LABELS: MAX_BATCH_LABELS,
@@ -1267,11 +1558,14 @@
     code128Bits: code128Bits,
     encodeCode39Bits: encodeCode39Bits,
     ean13CheckDigit: ean13CheckDigit,
+    upcaCheckDigit: upcaCheckDigit,
+    ean8CheckDigit: ean8CheckDigit,
     encodeEAN13Bits: encodeEAN13Bits,
     barcodeRenderInfo: barcodeRenderInfo,
     barcodeSVG: barcodeSVG,
     qrRenderInfo: qrRenderInfo,
     qrSVG: qrSVG,
+    inspectBarcodeDotWidth: inspectBarcodeDotWidth,
     esc: esc,
     clamp: clamp,
     r2: r2,
@@ -1300,6 +1594,9 @@
     mergePdfTextItems: mergePdfTextItems,
     buildPdfElementsAndBatch: buildPdfElementsAndBatch,
     matchElementsByText: matchElementsByText,
-    parseDLabelXML: parseDLabelXML
+    parseDLabelXML: parseDLabelXML,
+    encodeZplHexRLE: encodeZplHexRLE,
+    decodeZplHexRLE: decodeZplHexRLE,
+    buildZplFromRGBA: buildZplFromRGBA
   };
 });

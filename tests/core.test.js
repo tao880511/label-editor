@@ -374,11 +374,84 @@ test("binarizeMonoRGBA and targetBitmapPx eliminate gray aliasing and align to t
   assert.equal(capped.w, 2400);
 
   const norm = core.validateAndNormalizeTemplate({
-    label: { w: 100, h: 80, cols: 1, colGap: 2, rowGap: 2, offsetX: 0, offsetY: 0, copies: 1, color: false },
-    elements: [{ id: "el1", type: "image", x: 0, y: 0, w: 100, h: 80, src: "data:image/png;base64,AAA", crisp: true }]
+    label: { w: 100, h: 80, cols: 1, colGap: 2, rowGap: 2, offsetX: 0, offsetY: 0, copies: 1, color: false, printerDpi: 300 },
+    elements: [{ id: "el1", type: "image", x: 0, y: 0, w: 100, h: 80, src: "data:image/png;base64,AAA", crisp: true, imageFit: "cover", threshold: 185, visible: false }]
   });
   assert.equal(norm.error, null);
+  assert.equal(norm.doc.label.printerDpi, 300);
   assert.equal(norm.doc.elements[0].crisp, true);
+  assert.equal(norm.doc.elements[0].imageFit, "cover");
+  assert.equal(norm.doc.elements[0].threshold, 185);
+  assert.equal(norm.doc.elements[0].visible, false);
 });
+
+test("Industrial barcodes: UPC-A, EAN-8, ITF-14, PDF417, and Data Matrix encode cleanly and validate inputs", () => {
+  const upca = core.barcodeRenderInfo("01234567890", "upca");
+  assert.ok(upca.svg && upca.svg.includes('shape-rendering="crispEdges"'));
+  assert.equal(upca.displayText, "012345678905");
+  assert.equal(core.barcodeRenderInfo("012345678909", "upca").svg, null);
+
+  const ean8 = core.barcodeRenderInfo("1234567", "ean8");
+  assert.ok(ean8.svg);
+  assert.equal(ean8.displayText, "12345670");
+  assert.equal(core.barcodeRenderInfo("12345679", "ean8").svg, null);
+
+  const itf = core.barcodeRenderInfo("10012345678902", "itf");
+  assert.ok(itf.svg && itf.modulesX > 100);
+  const itfOdd = core.barcodeRenderInfo("123", "itf");
+  assert.equal(itfOdd.svg, null);
+  assert.ok(itfOdd.error.includes("偶数位"));
+
+  const p417 = core.barcodeRenderInfo("FBA19X5WRZX0-中文", "pdf417");
+  assert.ok(p417.svg && p417.is2D === true && p417.modulesX > 50 && p417.modulesY > 10);
+
+  const dm = core.barcodeRenderInfo("中文SKU-001", "datamatrix");
+  assert.ok(dm.svg && dm.is2D === true && dm.square === true && dm.modulesX === dm.modulesY);
+});
+
+test("inspectBarcodeDotWidth blocks physically unprintable narrow barcodes and skips hidden elements", () => {
+  const narrowEl = { type: "barcode", barcodeType: "code128", text: "X005CPJR5N123456", w: 12, h: 10, rotate: 0, visible: true };
+  const check203 = core.validatePrintElements([narrowEl], [{ rowNum: 1, row: null }], null, { printerDpi: 203 });
+  assert.equal(check203.ok, false);
+  assert.ok(check203.errors[0].error.includes("203 DPI"));
+
+  const wideEl = Object.assign({}, narrowEl, { w: 48 });
+  assert.equal(core.validatePrintElements([wideEl], [{ rowNum: 1, row: null }], null, { printerDpi: 203 }).ok, true);
+
+  // Hidden element with invalid content or too-narrow width must not block printing
+  const hiddenBad = { type: "barcode", barcodeType: "code128", text: "中文非法", w: 10, h: 10, visible: false };
+  assert.equal(core.validatePrintElements([hiddenBad], [{ rowNum: 1, row: null }], null, { printerDpi: 203 }).ok, true);
+});
+
+test("ZPL II GFA RLE encoder/decoder round-trips multi-row bitmaps byte-for-byte", () => {
+  const w = 64, h = 6;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      const dark = (y === 0) || (y === 2 && x < 24) || (y === 3 && x < 24) || (y === 5 && x % 2 === 0);
+      rgba[o] = rgba[o + 1] = rgba[o + 2] = dark ? 0 : 255;
+      rgba[o + 3] = 255;
+    }
+  }
+  const zpl = core.buildZplFromRGBA(rgba, w, h, { copies: 3 });
+  assert.ok(zpl.includes("^XA") && zpl.includes("^PW64") && zpl.includes("^LL6") && zpl.includes("^PQ3,0,1,Y") && zpl.includes("^XZ"));
+  const m = zpl.match(/\^GFA,(\d+),(\d+),(\d+),([^\^]+)\^FS/);
+  assert.ok(m, zpl);
+  const decoded = core.decodeZplHexRLE(m[4], parseInt(m[3], 10), h);
+  assert.equal(decoded.length, (w / 8) * h);
+  // Row 0 all 0xFF
+  for (let b = 0; b < 8; b++) assert.equal(decoded[b], 0xFF);
+  // Row 1 all 0x00
+  for (let b = 0; b < 8; b++) assert.equal(decoded[8 + b], 0x00);
+  // Row 2 & Row 3 first 3 bytes 0xFF, rest 0x00
+  for (const r of [2, 3]) {
+    for (let b = 0; b < 3; b++) assert.equal(decoded[r * 8 + b], 0xFF);
+    for (let b = 3; b < 8; b++) assert.equal(decoded[r * 8 + b], 0x00);
+  }
+  // Row 5 checkerboard 0xAA
+  for (let b = 0; b < 8; b++) assert.equal(decoded[5 * 8 + b], 0xAA);
+});
+
 
 

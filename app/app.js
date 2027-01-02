@@ -32,11 +32,15 @@
       qrEcc: "M",
       src: "",
       srcKey: "",
+      crisp: false,
+      imageFit: "contain",
+      threshold: 150,
       shape: "rect",
       strokeWidth: type === "table" ? 0.3 : 0.4,
       fill: "none",
       rotate: 0,
-      locked: false
+      locked: false,
+      visible: true
     };
     return Object.assign(base, props || {});
   }
@@ -44,7 +48,7 @@
   function amazonTemplate(cols) {
     uid = 1;
     return {
-      label: { w: 50, h: 30, cols: cols || 2, colGap: 2, rowGap: 2, offsetX: 0, offsetY: 0, copies: 1, color: false },
+      label: { w: 50, h: 30, cols: cols || 2, colGap: 2, rowGap: 2, offsetX: 0, offsetY: 0, copies: 1, color: false, printerDpi: 203 },
       elements: [
         newEl("barcode", { x: 0.8, y: 0.8, w: 48.4, h: 11.0, text: "{FNSKU}", fontSize: 13, showText: false }),
         newEl("text", { x: 2, y: 12.1, w: 46, h: 5.3, text: "{FNSKU}", fontSize: 15, fontFamily: "narrow", align: "center", autoFit: true }),
@@ -57,7 +61,7 @@
   function product60x40Template() {
     uid = 1;
     return {
-      label: { w: 60, h: 40, cols: 1, colGap: 2, rowGap: 2, offsetX: 0, offsetY: 0, copies: 1, color: false },
+      label: { w: 60, h: 40, cols: 1, colGap: 2, rowGap: 2, offsetX: 0, offsetY: 0, copies: 1, color: false, printerDpi: 203 },
       elements: [
         newEl("text", { x: 3, y: 2.5, w: 54, h: 6.5, text: "{产品名}", fontSize: 14, fontFamily: "sans", bold: true, align: "center", autoFit: true }),
         newEl("shape", { x: 3, y: 9.5, w: 54, h: 1, shape: "line", strokeWidth: 0.35 }),
@@ -72,7 +76,7 @@
   function shipping100x100Template() {
     uid = 1;
     return {
-      label: { w: 100, h: 100, cols: 1, colGap: 2, rowGap: 2, offsetX: 0, offsetY: 0, copies: 1, color: false },
+      label: { w: 100, h: 100, cols: 1, colGap: 2, rowGap: 2, offsetX: 0, offsetY: 0, copies: 1, color: false, printerDpi: 203 },
       elements: [
         newEl("shape", { x: 3, y: 3, w: 94, h: 94, shape: "rect", strokeWidth: 0.5 }),
         newEl("text", { x: 6, y: 5.5, w: 88, h: 10, text: "FBA / 外箱标签", fontSize: 18, bold: true, align: "center", invert: true }),
@@ -90,7 +94,7 @@
   function blankTemplate() {
     uid = 1;
     return {
-      label: { w: 50, h: 30, cols: 1, colGap: 2, rowGap: 2, offsetX: 0, offsetY: 0, copies: 1, color: false },
+      label: { w: 50, h: 30, cols: 1, colGap: 2, rowGap: 2, offsetX: 0, offsetY: 0, copies: 1, color: false, printerDpi: 203 },
       elements: [newEl("text", { x: 5, y: 12, w: 40, h: 6, text: "双击编辑文本", fontSize: 14 })]
     };
   }
@@ -182,8 +186,12 @@
       inner = '<div class="el-qrcode-inner">' + C.qrSVG(text, el.qrEcc) + "</div>";
     } else if (el.type === "image") {
       var imgSrc = (row && el.srcKey && row[el.srcKey]) ? row[el.srcKey] : el.src;
-      var crispCls = el.crisp ? ' class="crisp"' : "";
-      inner = '<div class="el-image-inner">' + (imgSrc ? '<img' + crispCls + ' src="' + esc(imgSrc) + '" alt="">' : '<div class="hint">图片</div>') + "</div>";
+      var cls = [];
+      if (el.crisp) cls.push("crisp");
+      if (el.imageFit === "cover") cls.push("fit-cover");
+      else if (el.imageFit === "stretch") cls.push("fit-stretch");
+      var imgCls = cls.length ? (' class="' + cls.join(" ") + '"') : "";
+      inner = '<div class="el-image-inner">' + (imgSrc ? '<img' + imgCls + ' src="' + esc(imgSrc) + '" alt="">' : '<div class="hint">图片</div>') + "</div>";
     } else if (el.type === "shape") {
       var sw = el.strokeWidth != null ? el.strokeWidth : 0.4;
       var borderCss = forPrint ? (sw + "mm") : (Math.max(1, sw * scaleMmToPx) + "px");
@@ -273,6 +281,7 @@
     matchedIds.forEach(function (id) { matchedMap[id] = true; });
 
     doc.elements.forEach(function (el) {
+      if (el.visible === false) return;
       var d = document.createElement("div");
       d.className = "el el-" + el.type +
         (el.id === selectedId ? " selected" : "") +
@@ -337,11 +346,25 @@
       nameSpan.className = "layer-label";
       nameSpan.textContent = TYPE_NAMES[el.type] + "：" + labelText;
       li.appendChild(nameSpan);
+      if (el.visible === false) li.classList.add("is-hidden-layer");
       if (el.locked) {
         var lockSpan = document.createElement("span");
         lockSpan.textContent = "🔒";
         li.appendChild(lockSpan);
       }
+      var visBtn = document.createElement("button");
+      visBtn.type = "button";
+      visBtn.className = "layer-vis";
+      visBtn.title = el.visible === false ? "显示此元素（恢复打印）" : "隐藏此元素（不打印）";
+      visBtn.textContent = el.visible === false ? "🚫" : "👁";
+      visBtn.onclick = function (ev) {
+        ev.stopPropagation();
+        pushHistory();
+        el.visible = (el.visible === false);
+        render();
+        status(el.visible ? "已显示元素" : "已隐藏元素（预览与打印将跳过）");
+      };
+      li.appendChild(visBtn);
       var delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "layer-del";
@@ -429,6 +452,7 @@
     $("colGap").value = L.colGap; $("rowGap").value = L.rowGap;
     $("offsetX").value = L.offsetX; $("offsetY").value = L.offsetY; $("copies").value = L.copies;
     $("printColor").checked = !!L.color;
+    if ($("printerDpi")) $("printerDpi").value = String(Number(L.printerDpi) === 300 ? 300 : 203);
   }
 
   function syncPropPanel() {
@@ -436,6 +460,9 @@
     $("noSelection").hidden = !!el;
     $("propBody").hidden = !el;
     if (!el) return;
+    var isLocked = !!el.locked;
+    if ($("lockedPropNotice")) $("lockedPropNotice").hidden = !isLocked;
+
     $("elW").value = r2(el.w);
     $("elH").value = r2(el.h);
     $("elX").value = r2(el.x);
@@ -470,6 +497,27 @@
     $("qrProps").hidden = el.type !== "qrcode";
     if (el.type === "qrcode") $("elQrEcc").value = el.qrEcc || "M";
 
+    var dotHint = $("barcodeDotHint");
+    if (dotHint) {
+      if (el.type === "barcode" || el.type === "qrcode") {
+        var rowVal = bindText(el.text, currentRowObj());
+        var bInfo = el.type === "barcode" ? C.barcodeRenderInfo(rowVal, el.barcodeType) : C.qrRenderInfo(rowVal, el.qrEcc);
+        dotHint.hidden = false;
+        if (bInfo.svg) {
+          var dw = C.inspectBarcodeDotWidth(el, bInfo, doc.label.printerDpi || 203);
+          dotHint.className = "hint" + (dw.ok ? "" : " error-text");
+          dotHint.textContent = dw.ok
+            ? ("✓ " + (doc.label.printerDpi || 203) + " DPI 单元宽 " + dw.moduleMm.toFixed(3) + "mm（≈" + dw.dots.toFixed(1) + "点，可读）")
+            : ("⚠ " + dw.error);
+        } else {
+          dotHint.className = "hint error-text";
+          dotHint.textContent = "⚠ " + (bInfo.error || "无效内容");
+        }
+      } else {
+        dotHint.hidden = true;
+      }
+    }
+
     var isShapeOrTable = el.type === "shape" || el.type === "table";
     $("shapeProps").hidden = !isShapeOrTable;
     if (isShapeOrTable) {
@@ -481,9 +529,24 @@
     }
 
     $("imageProps").hidden = el.type !== "image";
+    if (el.type === "image") {
+      if ($("elImageFit")) $("elImageFit").value = el.imageFit || "contain";
+      var thrVal = el.threshold != null ? el.threshold : 150;
+      if ($("elImageThreshold")) $("elImageThreshold").value = String(thrVal);
+      if ($("elImageThresholdVal")) $("elImageThresholdVal").textContent = String(thrVal);
+    }
 
-    $("btnToggleLock").textContent = el.locked ? "解锁" : "锁定";
-    $("btnToggleLock").classList.toggle("active", !!el.locked);
+    $("propBody").querySelectorAll("input, select, textarea").forEach(function (inp) {
+      inp.disabled = isLocked;
+    });
+    ["btnAlignCX", "btnAlignCY", "btnFitW", "btnRotate90", "btnBringFront", "btnSendBack", "btnCropImage", "btnStripImageBg", "btnCrispImage"].forEach(function (bid) {
+      if ($(bid)) $(bid).disabled = isLocked;
+    });
+    $("btnDupEl").disabled = false;
+    $("btnToggleLock").disabled = false;
+
+    $("btnToggleLock").textContent = isLocked ? "解锁" : "锁定";
+    $("btnToggleLock").classList.toggle("active", isLocked);
   }
 
   /* ================= 历史（撤销 / 重做） ================= */
@@ -709,7 +772,7 @@
     if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); deleteEl(); return; }
     if (el.locked) return;
 
-    var step = ev.shiftKey ? 1 : 0.5, moved = true;
+    var step = ev.shiftKey ? 1 : 0.1, moved = true;
     var now = Date.now();
     var needHist = (now - lastNudgeTime) > 600;
     if (ev.key === "ArrowLeft") { if (needHist) pushHistory(); el.x = r2(el.x - step); }
@@ -919,6 +982,14 @@
   $("printColor").addEventListener("change", function () {
     pushHistory(); doc.label.color = this.checked; render();
   });
+  if ($("printerDpi")) {
+    $("printerDpi").addEventListener("change", function () {
+      pushHistory();
+      doc.label.printerDpi = parseInt(this.value, 10) === 300 ? 300 : 203;
+      render();
+      status("已切换打印点阵精度为 " + doc.label.printerDpi + " DPI（" + (doc.label.printerDpi === 300 ? "12" : "8") + " 点/mm）");
+    });
+  }
   $("labelCols").addEventListener("change", function () {
     pushHistory(); doc.label.cols = parseInt(this.value, 10); render();
     status("已切换为" + (doc.label.cols === 1 ? "单排" : doc.label.cols + "排") + "，打印纸宽 " + totalWidth() + "mm");
@@ -931,9 +1002,11 @@
     };
   });
 
+  var rawImageCache = {};
+
   function bindElInput(id, key, min, max) {
     $(id).addEventListener("change", function () {
-      var el = selected(); if (!el) return;
+      var el = selected(); if (!el || el.locked) return;
       var v = parseFloat(this.value);
       if (!isFinite(v)) return render();
       if (min != null) v = Math.max(min, v);
@@ -951,7 +1024,7 @@
   bindElInput("elStrokeW", "strokeWidth", 0.1, 5);
 
   $("elText").addEventListener("input", function () {
-    var el = selected(); if (!el) return;
+    var el = selected(); if (!el || el.locked) return;
     el.text = this.value;
     var d = $("labelCanvas").querySelector('[data-id="' + el.id + '"]');
     if (d) {
@@ -959,28 +1032,59 @@
       d.innerHTML = elInnerHTML(el, currentRowObj(), zoom);
       handles.forEach(function (h) { d.appendChild(h); });
     }
+    syncPropPanel();
     renderLayers();
     scheduleSave();
   });
-  $("elText").addEventListener("change", function () { pushHistory(); render(); });
-  $("elAlign").addEventListener("change", function () { var el = selected(); if (el) { pushHistory(); el.align = this.value; render(); } });
-  $("elVAlign").addEventListener("change", function () { var el = selected(); if (el) { pushHistory(); el.valign = this.value; render(); } });
-  $("elFontFamily").addEventListener("change", function () { var el = selected(); if (el) { pushHistory(); el.fontFamily = this.value; render(); } });
-  $("elBold").addEventListener("change", function () { var el = selected(); if (el) { pushHistory(); el.bold = this.checked; render(); } });
-  $("elInvert").addEventListener("change", function () { var el = selected(); if (el) { pushHistory(); el.invert = this.checked; render(); } });
-  $("elAutoFit").addEventListener("change", function () { var el = selected(); if (el) { pushHistory(); el.autoFit = this.checked; render(); } });
-  $("elBarcodeType").addEventListener("change", function () { var el = selected(); if (el) { pushHistory(); el.barcodeType = this.value; render(); } });
-  $("elShowText").addEventListener("change", function () { var el = selected(); if (el) { pushHistory(); el.showText = this.checked; render(); } });
-  $("elQrEcc").addEventListener("change", function () { var el = selected(); if (el) { pushHistory(); el.qrEcc = this.value; render(); } });
+  $("elText").addEventListener("change", function () { var el = selected(); if (!el || el.locked) return; pushHistory(); render(); });
+  $("elAlign").addEventListener("change", function () { var el = selected(); if (el && !el.locked) { pushHistory(); el.align = this.value; render(); } });
+  $("elVAlign").addEventListener("change", function () { var el = selected(); if (el && !el.locked) { pushHistory(); el.valign = this.value; render(); } });
+  $("elFontFamily").addEventListener("change", function () { var el = selected(); if (el && !el.locked) { pushHistory(); el.fontFamily = this.value; render(); } });
+  $("elBold").addEventListener("change", function () { var el = selected(); if (el && !el.locked) { pushHistory(); el.bold = this.checked; render(); } });
+  $("elInvert").addEventListener("change", function () { var el = selected(); if (el && !el.locked) { pushHistory(); el.invert = this.checked; render(); } });
+  $("elAutoFit").addEventListener("change", function () { var el = selected(); if (el && !el.locked) { pushHistory(); el.autoFit = this.checked; render(); } });
+  $("elBarcodeType").addEventListener("change", function () { var el = selected(); if (el && !el.locked) { pushHistory(); el.barcodeType = this.value; render(); } });
+  $("elShowText").addEventListener("change", function () { var el = selected(); if (el && !el.locked) { pushHistory(); el.showText = this.checked; render(); } });
+  $("elQrEcc").addEventListener("change", function () { var el = selected(); if (el && !el.locked) { pushHistory(); el.qrEcc = this.value; render(); } });
   $("elShape").addEventListener("change", function () {
-    var el = selected(); if (!el) return;
+    var el = selected(); if (!el || el.locked) return;
     pushHistory();
     el.shape = this.value;
     if (el.shape === "line" && el.h > 4) el.h = 1;
     if (el.shape === "vline" && el.w > 4) el.w = 1;
     render();
   });
-  $("elFill").addEventListener("change", function () { var el = selected(); if (el) { pushHistory(); el.fill = this.value; render(); } });
+  $("elFill").addEventListener("change", function () { var el = selected(); if (el && !el.locked) { pushHistory(); el.fill = this.value; render(); } });
+
+  if ($("elImageFit")) {
+    $("elImageFit").addEventListener("change", function () {
+      var el = selected(); if (!el || el.locked) return;
+      pushHistory(); el.imageFit = this.value; render();
+    });
+  }
+  if ($("elImageThreshold")) {
+    $("elImageThreshold").addEventListener("input", function () {
+      if ($("elImageThresholdVal")) $("elImageThresholdVal").textContent = this.value;
+    });
+    $("elImageThreshold").addEventListener("change", async function () {
+      var el = selected(); if (!el || el.locked || el.type !== "image" || !el.src) return;
+      var thr = clamp(parseInt(this.value, 10) || 150, 40, 230);
+      try {
+        var entry = rawImageCache[el.id];
+        var srcOrig = (entry && entry.lastCrisp === el.src) ? entry.raw : el.src;
+        var outUrl = await crispDataUrlForBox(srcOrig, el.w, el.h, doc.label.printerDpi || 203, thr);
+        pushHistory();
+        rawImageCache[el.id] = { raw: srcOrig, lastCrisp: outUrl };
+        el.threshold = thr;
+        el.src = outUrl;
+        el.crisp = true;
+        render();
+        status("已按阈值 " + thr + " 锐化图片（<128 墨少变细 / >128 墨多变黑）");
+      } catch (err) {
+        alert("调整阈值锐化失败：" + err.message);
+      }
+    });
+  }
 
   /* 快速对齐与旋转 */
   $("btnAlignCX").onclick = function () {
@@ -1011,7 +1115,7 @@
   $("btnBringFront").onclick = function () { moveLayer(1); };
   $("btnSendBack").onclick = function () { moveLayer(-1); };
   function moveLayer(dir) {
-    var el = selected(); if (!el) return;
+    var el = selected(); if (!el || el.locked) return;
     var i = doc.elements.indexOf(el), j = dir > 0 ? doc.elements.length - 1 : 0;
     if (i === j) return;
     pushHistory(); doc.elements.splice(i, 1); doc.elements.splice(j, 0, el); render();
@@ -1517,7 +1621,7 @@
     var L = doc.label;
     var unit = scaleMmToPx ? "px" : "mm";
     var k = scaleMmToPx || 1;
-    var inner = doc.elements.map(function (el) {
+    var inner = doc.elements.filter(function (el) { return el.visible !== false; }).map(function (el) {
       return '<div class="el el-' + el.type + '" style="left:' + (el.x * k) + unit + ";top:" + (el.y * k) + unit +
         ";width:" + (el.w * k) + unit + ";height:" + (el.h * k) + unit + '">' +
         elInnerHTML(el, row, scaleMmToPx) + "</div>";
@@ -1559,7 +1663,7 @@
       for (var j = 0; j < copies; j++) labels.push(null);
     }
 
-    var validation = C.validatePrintElements(doc.elements, rowEntries, dataRows.length ? dataCols : null);
+    var validation = C.validatePrintElements(doc.elements, rowEntries, dataRows.length ? dataCols : null, { printerDpi: L.printerDpi || 203 });
     var pages = [];
     for (var r = 0; r < labels.length; r += cols) {
       pages.push(labels.slice(r, r + cols));
@@ -1609,6 +1713,223 @@
     clearPrintDOM();
     isPrinting = false;
   });
+
+  function svgToImage(svgStr, wPx, hPx) {
+    var s = String(svgStr || "");
+    if (s.indexOf("xmlns=") < 0) s = s.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ');
+    s = s.replace("<svg ", '<svg width="' + Math.max(1, Math.round(wPx)) + '" height="' + Math.max(1, Math.round(hPx)) + '" ');
+    return loadImageEl("data:image/svg+xml;charset=utf-8," + encodeURIComponent(s));
+  }
+
+  async function renderJobPageToZpl(pageLabels, totalWmm, rowHmm, dpi, copies) {
+    var L = doc.label;
+    var pxW = Math.max(2, Math.round(totalWmm / 25.4 * dpi));
+    var pxH = Math.max(1, Math.round(rowHmm / 25.4 * dpi));
+    var mmToPx = dpi / 25.4;
+    var ptToPx = dpi / 72;
+    var cv = document.createElement("canvas");
+    cv.width = pxW;
+    cv.height = pxH;
+    var ctx = cv.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, pxW, pxH);
+
+    for (var c = 0; c < pageLabels.length; c++) {
+      var row = pageLabels[c];
+      var cellX = (c * (L.w + L.colGap) + L.offsetX) * mmToPx;
+      var cellY = L.offsetY * mmToPx;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(cellX, cellY, L.w * mmToPx, L.h * mmToPx);
+      ctx.clip();
+      ctx.translate(cellX, cellY);
+
+      for (var i = 0; i < doc.elements.length; i++) {
+        var el = doc.elements[i];
+        if (!el || el.visible === false) continue;
+        var text = bindText(el.text, row);
+        var rot = ((el.rotate || 0) % 360 + 360) % 360;
+        var effW = (rot === 90 || rot === 270) ? el.h : el.w;
+        var effH = (rot === 90 || rot === 270) ? el.w : el.h;
+        var boxW = effW * mmToPx;
+        var boxH = effH * mmToPx;
+
+        ctx.save();
+        ctx.translate((el.x + el.w / 2) * mmToPx, (el.y + el.h / 2) * mmToPx);
+        if (rot) ctx.rotate(rot * Math.PI / 180);
+        ctx.translate(-boxW / 2, -boxH / 2);
+        ctx.beginPath();
+        ctx.rect(0, 0, boxW, boxH);
+        ctx.clip();
+
+        if (el.type === "text") {
+          var fitEl = Object.assign({}, el, { w: effW, h: effH });
+          var fit = el.autoFit ? C.fitText(fitEl, text, measureTextMm) : { size: el.fontSize, scaleX: 1, text: text };
+          if (el.invert) {
+            ctx.fillStyle = "#000";
+            ctx.fillRect(0, 0, boxW, boxH);
+            ctx.fillStyle = "#fff";
+          } else {
+            ctx.fillStyle = "#000";
+          }
+          var fontPx = fit.size * ptToPx;
+          ctx.font = (el.bold ? "700 " : "400 ") + fontPx + "px " + fontFamilyOf(el);
+          ctx.textBaseline = "alphabetic";
+          var lines = String(fit.text).split("\n");
+          var lineH = fontPx * (el.autoFit ? 1.05 : 1.12);
+          var totalTH = lines.length * lineH;
+          var startY = el.valign === "top" ? fontPx * 0.85 : el.valign === "bottom" ? (boxH - totalTH + fontPx * 0.85) : ((boxH - totalTH) / 2 + fontPx * 0.85);
+          var anchorX = el.align === "left" ? 0.25 * mmToPx : el.align === "right" ? (boxW - 0.25 * mmToPx) : boxW / 2;
+          ctx.textAlign = el.align === "left" ? "left" : el.align === "right" ? "right" : "center";
+          for (var li = 0; li < lines.length; li++) {
+            ctx.save();
+            ctx.translate(anchorX, startY + li * lineH);
+            if (fit.scaleX !== 1) ctx.scale(fit.scaleX, 1);
+            ctx.fillText(lines[li], 0, 0);
+            ctx.restore();
+          }
+        } else if (el.type === "barcode") {
+          var bInfo = C.barcodeRenderInfo(text, el.barcodeType);
+          if (bInfo.svg) {
+            var bcFontPx = el.showText ? clamp(el.fontSize || 11, 4, 72) * ptToPx : 0;
+            var bcTextH = el.showText ? bcFontPx * 1.18 : 0;
+            var svgH = Math.max(2, boxH - bcTextH);
+            var bImg = await svgToImage(bInfo.svg, boxW, svgH);
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(bImg, 0, 0, boxW, svgH);
+            if (el.showText) {
+              ctx.fillStyle = "#000";
+              ctx.font = (el.bold ? "700 " : "400 ") + bcFontPx + "px " + fontFamilyOf(el);
+              ctx.textAlign = "center";
+              ctx.textBaseline = "alphabetic";
+              ctx.fillText(bInfo.displayText || text, boxW / 2, svgH + bcFontPx * 0.92);
+            }
+          }
+        } else if (el.type === "qrcode") {
+          var qInfo = C.qrRenderInfo(text, el.qrEcc);
+          if (qInfo.svg) {
+            var qSize = Math.min(boxW, boxH);
+            var qImg = await svgToImage(qInfo.svg, qSize, qSize);
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(qImg, (boxW - qSize) / 2, (boxH - qSize) / 2, qSize, qSize);
+          }
+        } else if (el.type === "image") {
+          var imgSrc = (row && el.srcKey && row[el.srcKey]) ? row[el.srcKey] : el.src;
+          if (imgSrc) {
+            var im = await loadImageEl(imgSrc);
+            var iw = im.naturalWidth || im.width || 1, ih = im.naturalHeight || im.height || 1;
+            ctx.imageSmoothingEnabled = !el.crisp;
+            if (el.imageFit === "stretch") {
+              ctx.drawImage(im, 0, 0, boxW, boxH);
+            } else {
+              var scFit = el.imageFit === "cover" ? Math.max(boxW / iw, boxH / ih) : Math.min(boxW / iw, boxH / ih);
+              var dw = iw * scFit, dh = ih * scFit;
+              ctx.drawImage(im, (boxW - dw) / 2, (boxH - dh) / 2, dw, dh);
+            }
+          }
+        } else if (el.type === "shape") {
+          var swPx = Math.max(1, (el.strokeWidth != null ? el.strokeWidth : 0.4) * mmToPx);
+          ctx.strokeStyle = "#000";
+          ctx.fillStyle = "#000";
+          ctx.lineWidth = swPx;
+          if (el.shape === "line") {
+            ctx.beginPath(); ctx.moveTo(0, swPx / 2); ctx.lineTo(boxW, swPx / 2); ctx.stroke();
+          } else if (el.shape === "vline") {
+            ctx.beginPath(); ctx.moveTo(swPx / 2, 0); ctx.lineTo(swPx / 2, boxH); ctx.stroke();
+          } else if (el.shape === "ellipse") {
+            ctx.beginPath();
+            ctx.ellipse(boxW / 2, boxH / 2, Math.max(0.5, boxW / 2 - swPx / 2), Math.max(0.5, boxH / 2 - swPx / 2), 0, 0, Math.PI * 2);
+            if (el.fill === "solid") ctx.fill(); else ctx.stroke();
+          } else if (el.shape === "round") {
+            var rad = Math.min(1.5 * mmToPx, boxW / 2, boxH / 2);
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(swPx / 2, swPx / 2, Math.max(1, boxW - swPx), Math.max(1, boxH - swPx), rad);
+            else ctx.rect(swPx / 2, swPx / 2, Math.max(1, boxW - swPx), Math.max(1, boxH - swPx));
+            if (el.fill === "solid") ctx.fill(); else ctx.stroke();
+          } else {
+            if (el.fill === "solid") ctx.fillRect(0, 0, boxW, boxH);
+            else ctx.strokeRect(swPx / 2, swPx / 2, Math.max(1, boxW - swPx), Math.max(1, boxH - swPx));
+          }
+        } else if (el.type === "table") {
+          var twPx = Math.max(1, (el.strokeWidth != null ? el.strokeWidth : 0.3) * mmToPx);
+          var tRows = text.split(/\n/).map(function (ln) { return ln.split("|"); });
+          var rCount = Math.max(1, tRows.length);
+          var cCount = Math.max(1, Math.max.apply(null, tRows.map(function (r) { return r.length; })));
+          var cw = boxW / cCount, ch = boxH / rCount;
+          var tFontPx = el.fontSize * ptToPx;
+          ctx.strokeStyle = "#000"; ctx.fillStyle = "#000"; ctx.lineWidth = twPx;
+          ctx.font = (el.bold ? "700 " : "400 ") + tFontPx + "px " + fontFamilyOf(el);
+          ctx.textBaseline = "middle";
+          ctx.textAlign = el.align === "left" ? "left" : el.align === "right" ? "right" : "center";
+          for (var ri = 0; ri < rCount; ri++) {
+            for (var ci = 0; ci < cCount; ci++) {
+              ctx.strokeRect(ci * cw, ri * ch, cw, ch);
+              var cellTxt = (tRows[ri] && tRows[ri][ci] != null) ? tRows[ri][ci].trim() : "";
+              if (cellTxt) {
+                var tx = el.align === "left" ? (ci * cw + 0.8 * mmToPx) : el.align === "right" ? ((ci + 1) * cw - 0.8 * mmToPx) : (ci + 0.5) * cw;
+                ctx.fillText(cellTxt, tx, (ri + 0.5) * ch, Math.max(1, cw - 1.6 * mmToPx));
+              }
+            }
+          }
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    var imgData = ctx.getImageData(0, 0, pxW, pxH);
+    return C.buildZplFromRGBA(imgData.data, pxW, pxH, { threshold: 150, copies: copies || 1 });
+  }
+
+  async function exportZPL(batch, opts) {
+    var job = buildPrintJob(batch);
+    if (!job) return null;
+    if (!job.validation.ok) {
+      var blockMsg = formatPrintBlockMsg(job.validation);
+      status("已拦截导出 ZPL：存在无效条码/二维码或过窄不可读条码");
+      alert(blockMsg);
+      return { success: false, blocked: true, failureReason: blockMsg };
+    }
+
+    var dpi = doc.label.printerDpi === 300 ? 300 : 203;
+    status("正在生成 " + dpi + " DPI 纯黑白 ^GFA ZPL 指令…");
+
+    var groups = [];
+    for (var i = 0; i < job.pages.length; i++) {
+      var key = JSON.stringify(job.pages[i]);
+      if (groups.length && groups[groups.length - 1].key === key && groups[groups.length - 1].copies < 999) {
+        groups[groups.length - 1].copies++;
+      } else {
+        groups.push({ key: key, pageLabels: job.pages[i], copies: 1 });
+      }
+    }
+
+    var blocks = [];
+    for (var g = 0; g < groups.length; g++) {
+      blocks.push(await renderJobPageToZpl(groups[g].pageLabels, job.totalW, job.rowH, dpi, groups[g].copies));
+    }
+    var fullZpl = blocks.join("");
+
+    if (opts && opts.dryRun) {
+      return { success: true, zpl: fullZpl, pageBlocks: groups.length, totalLabels: job.labels.length, dpi: dpi };
+    }
+
+    var defName = "标签_" + job.totalW + "x" + job.rowH + "mm_" + dpi + "dpi.zpl";
+    if (window.labelApp && window.labelApp.isElectron && window.labelApp.saveZPL) {
+      var r = await window.labelApp.saveZPL(fullZpl, defName);
+      if (r.error) return alert("导出 ZPL 失败：" + r.error);
+      if (!r.canceled) status("已导出 ZPL（" + dpi + " DPI）：" + r.filePath);
+      return r;
+    }
+    var a = document.createElement("a");
+    var url = URL.createObjectURL(new Blob([fullZpl], { type: "text/plain;charset=utf-8" }));
+    a.href = url;
+    a.download = defName;
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    status("已下载 ZPL 指令文件（" + dpi + " DPI）：" + defName);
+    return { success: true, downloaded: defName, dpi: dpi };
+  }
 
   /* 暴露 printLabels 供快捷调用与自动化验证 */
   async function printLabels(batch, mode) {
@@ -1742,7 +2063,7 @@
     if (!job) return;
     previewState = { job: job, pageIdx: 0 };
     var L = doc.label;
-    var baseSummary = "纸张 " + job.totalW + "×" + job.rowH + "mm（" + L.cols + "排）· 共 " + job.pages.length + " 页 / " + job.labels.length + " 张 · 偏移 X " + L.offsetX + " / Y " + L.offsetY + "mm";
+    var baseSummary = "纸张 " + job.totalW + "×" + job.rowH + "mm（" + L.cols + "排 · " + (L.printerDpi || 203) + "DPI）· 共 " + job.pages.length + " 页 / " + job.labels.length + " 张 · 偏移 X " + L.offsetX + " / Y " + L.offsetY + "mm";
     if (!job.validation.ok) {
       $("previewSummary").innerHTML = esc(baseSummary) + ' <span class="error-text">⚠ 有 ' + job.validation.errors.length + " 处校验错误（条码/二维码/占位符），打印已禁用</span>";
     } else {
@@ -1751,6 +2072,7 @@
     $("btnPreviewPrint").disabled = !job.validation.ok;
     $("btnPreviewSystem").disabled = !job.validation.ok;
     $("btnPreviewPDF").disabled = !job.validation.ok;
+    if ($("btnPreviewZPL")) $("btnPreviewZPL").disabled = !job.validation.ok;
     $("previewModal").hidden = false;
     setTimeout(renderPreviewPage, 10);
   }
@@ -1767,6 +2089,7 @@
   $("btnPreviewPrint").onclick = function () { var b = previewState && previewState.job.batch; closePreview(); printLabels(b, "silent"); };
   $("btnPreviewSystem").onclick = function () { var b = previewState && previewState.job.batch; closePreview(); printLabels(b, "dialog"); };
   $("btnPreviewPDF").onclick = function () { var b = previewState && previewState.job.batch; closePreview(); printLabels(b, "pdf"); };
+  if ($("btnPreviewZPL")) $("btnPreviewZPL").onclick = function () { var b = previewState && previewState.job.batch; closePreview(); exportZPL(b); };
 
   $("btnPrintBatch").onclick = function () { printLabels(true, "silent"); };
   $("btnPrintBatchDialog").onclick = function () { openPrintPreview(true); };
@@ -1821,7 +2144,8 @@
     return cv.toDataURL("image/png");
   }
 
-  async function crispDataUrlForBox(src, wMm, hMm, targetDpi) {
+  async function crispDataUrlForBox(src, wMm, hMm, targetDpi, threshold) {
+    var thr = threshold != null ? clamp(Number(threshold) || 150, 40, 235) : 150;
     var img = await loadImageEl(src);
     var sw = img.naturalWidth || img.width || 100;
     var sh = img.naturalHeight || img.height || 100;
@@ -1849,7 +2173,7 @@
     }
     ctx.drawImage(probe, 0, 0, dw, dh);
     var out = ctx.getImageData(0, 0, dw, dh);
-    C.binarizeMonoRGBA(out.data, dw, dh, { threshold: 150, transparentBg: hasAlpha });
+    C.binarizeMonoRGBA(out.data, dw, dh, { threshold: thr, transparentBg: hasAlpha });
     ctx.putImageData(out, 0, 0);
     return cv.toDataURL("image/png");
   }
@@ -2094,7 +2418,7 @@
       $("cropPdfActions").hidden = false;
       $("cropImageActions").hidden = true;
       $("cropTransparentBg").checked = true;
-      $("cropTargetDpi").value = "203";
+      $("cropTargetDpi").value = String(doc.label.printerDpi === 300 ? 300 : 203);
       $("btnPdfApplyCanvas").textContent = pdfDoc.numPages > 1
         ? ("适配标签尺寸并批量导入（" + pdfDoc.numPages + " 页）")
         : "适配标签尺寸并导入";
@@ -2425,6 +2749,7 @@
     if (!el) return closeCropModal();
     var c = C.normalizeCropNorm(cropState.norm, 0.02);
     var dpiChoice = parseInt($("cropTargetDpi").value, 10) || 0;
+    var thr = el.threshold != null ? el.threshold : 150;
     var newW = $("cropSyncSize").checked ? r2(Math.max(2, el.w * c.w)) : el.w;
     var newH = $("cropSyncSize").checked ? r2(Math.max(2, el.h * c.h)) : el.h;
     var srcCv = document.createElement("canvas");
@@ -2433,8 +2758,9 @@
     srcCv.getContext("2d").drawImage(cropState.imgEl, 0, 0);
     var outCv = cropCanvasRegion(srcCv, c, $("cropTransparentBg").checked, $("cropTransparentBg").checked);
     var rawUrl = outCv.toDataURL("image/png");
-    var finalUrl = dpiChoice > 0 ? await crispDataUrlForBox(rawUrl, newW, newH, dpiChoice) : rawUrl;
+    var finalUrl = dpiChoice > 0 ? await crispDataUrlForBox(rawUrl, newW, newH, dpiChoice, thr) : rawUrl;
     pushHistory();
+    rawImageCache[el.id] = { raw: rawUrl, lastCrisp: finalUrl };
     el.src = finalUrl;
     el.srcKey = "";
     el.crisp = dpiChoice > 0;
@@ -2457,7 +2783,7 @@
 
   $("btnCropImage").onclick = function () {
     var el = selected();
-    if (!el || el.type !== "image") return;
+    if (!el || el.type !== "image" || el.locked) return;
     if (el.srcKey === "_pdfImg" && lastPdfImport) {
       return openPdfCropModal(lastPdfImport.bytes, lastPdfImport.name, lastPdfImport.norm);
     }
@@ -2466,10 +2792,11 @@
 
   $("btnStripImageBg").onclick = async function () {
     var el = selected();
-    if (!el || el.type !== "image" || !el.src) return;
+    if (!el || el.locked || el.type !== "image" || !el.src) return;
     try {
       pushHistory();
       el.src = await stripWhiteFromDataUrl(el.src);
+      rawImageCache[el.id] = { raw: el.src, lastCrisp: el.src };
       if (el.srcKey && dataRows.length) {
         for (var i = 0; i < dataRows.length; i++) {
           if (dataRows[i][el.srcKey]) {
@@ -2486,20 +2813,26 @@
 
   $("btnCrispImage").onclick = async function () {
     var el = selected();
-    if (!el || el.type !== "image" || !el.src) return;
+    if (!el || el.locked || el.type !== "image" || !el.src) return;
+    var dpi = doc.label.printerDpi === 300 ? 300 : 203;
+    var thr = el.threshold != null ? el.threshold : 150;
     try {
+      var entry = rawImageCache[el.id];
+      var srcOrig = (entry && entry.lastCrisp === el.src) ? entry.raw : el.src;
+      var outUrl = await crispDataUrlForBox(srcOrig, el.w, el.h, dpi, thr);
       pushHistory();
-      el.src = await crispDataUrlForBox(el.src, el.w, el.h, 203);
+      rawImageCache[el.id] = { raw: srcOrig, lastCrisp: outUrl };
+      el.src = outUrl;
       el.crisp = true;
       if (el.srcKey && dataRows.length) {
         for (var i = 0; i < dataRows.length; i++) {
           if (dataRows[i][el.srcKey]) {
-            dataRows[i][el.srcKey] = await crispDataUrlForBox(dataRows[i][el.srcKey], el.w, el.h, 203);
+            dataRows[i][el.srcKey] = await crispDataUrlForBox(dataRows[i][el.srcKey], el.w, el.h, dpi, thr);
           }
         }
       }
       render();
-      status("已完成 203 DPI 热敏黑白锐化（对齐点阵消除灰边糊印，Ctrl+Z 可撤销）");
+      status("已完成 " + dpi + " DPI 热敏黑白锐化（阈值 " + thr + "，Ctrl+Z 可撤销）");
     } catch (err) {
       alert("热敏黑白锐化失败：" + err.message);
     }
@@ -2568,7 +2901,7 @@
     loadPrinters();
     setTimeout(function () { $("zoomFit").click(); }, 50);
     status(migrated ? "已自动升级为新排版 FNSKU 模板（大字版）；批量打印点上方「批量数据」"
-      : "就绪。默认亚马逊 FNSKU 模板，支持直接打印、PDF 标签拖入、裁剪与导出 PDF");
+      : "就绪。默认亚马逊 FNSKU 模板，支持直接打印、PDF 标签拖入、裁剪与导出 PDF/ZPL");
   })();
 
   /* 暴露调试接口给自动化测试使用 */
@@ -2582,6 +2915,7 @@
     },
     getCropState: function () { return cropState; },
     printLabels: printLabels,
+    exportZPL: exportZPL,
     openPrintPreview: openPrintPreview,
     closePreview: closePreview,
     setZoom: setZoom,

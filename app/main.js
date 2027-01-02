@@ -210,3 +210,19 @@ ipcMain.handle('open-image', async (e) => {
     return { canceled: false, error: err && err.message ? err.message : String(err) };
   }
 });
+
+ipcMain.handle('save-zpl', async (e, content, defaultName) => {
+  const w = getActiveWindow(e.sender);
+  const r = await dialog.showSaveDialog(w, {
+    title: '导出 ZPL 打印指令',
+    defaultPath: defaultName || '标签打印.zpl',
+    filters: [{ name: 'ZPL 指令文件', extensions: ['zpl'] }]
+  });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  try {
+    fs.writeFileSync(r.filePath, content, 'utf8');
+    return { canceled: false, filePath: r.filePath };
+  } catch (err) {
+    return { canceled: false, error: err && err.message ? err.message : String(err) };
+  }
+});
