@@ -83,6 +83,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #1a73e8
 .el-qrcode-inner svg { display: block; width: 100%; height: 100%; }
 .el-image-inner { width: 100%; height: 100%; }
 .el-image-inner img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.el-image-inner img.crisp { image-rendering: pixelated; }
 .el-shape { box-sizing: border-box; width: 100%; height: 100%; border-style: solid; border-color: #000; }
 .el-shape.round { border-radius: 6px; }
 .el-shape.ellipse { border-radius: 50%; }
@@ -233,4 +234,5 @@ button.danger:hover { background: #b3261e; border-color: #b3261e; }
   }
   .print-label { position: relative; overflow: hidden; }
   .print-label .el { cursor: default; }
+  .print-label .el-image-inner img.crisp { image-rendering: pixelated; }
 }

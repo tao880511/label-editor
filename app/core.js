@@ -495,6 +495,7 @@
         qrEcc: VALID_ECC[e.qrEcc] ? e.qrEcc : "M",
         src: src,
         srcKey: (e.type === "image" && typeof e.srcKey === "string" && e.srcKey.trim()) ? e.srcKey.trim() : "",
+        crisp: e.type === "image" ? !!e.crisp : false,
         shape: VALID_SHAPES[e.shape] ? e.shape : "rect",
         strokeWidth: r2(clamp(strokeWidth, 0.1, 5)),
         fill: e.fill === "solid" ? "solid" : "none",
@@ -694,6 +695,48 @@
       if (cy + 1 < height) tryPush(cur + width);
     }
     return data;
+  }
+
+  function binarizeMonoRGBA(data, width, height, opts) {
+    if (!data || !width || !height) return data;
+    var threshold = (opts && opts.threshold != null) ? opts.threshold : 150;
+    var transparentBg = !!(opts && opts.transparentBg);
+    var total = width * height;
+    for (var i = 0; i < total; i++) {
+      var o = i * 4;
+      var a = data[o + 3];
+      if (a === 0) {
+        data[o] = 0; data[o + 1] = 0; data[o + 2] = 0;
+        continue;
+      }
+      var lum = 0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2];
+      var effLum = 255 - (a / 255) * (255 - lum);
+      if (effLum <= threshold) {
+        data[o] = 0; data[o + 1] = 0; data[o + 2] = 0; data[o + 3] = 255;
+      } else if (transparentBg) {
+        if (a >= 245 && data[o] >= 240 && data[o + 1] >= 240 && data[o + 2] >= 240) {
+          data[o] = 255; data[o + 1] = 255; data[o + 2] = 255; data[o + 3] = 255;
+        } else {
+          data[o] = 0; data[o + 1] = 0; data[o + 2] = 0; data[o + 3] = 0;
+        }
+      } else {
+        data[o] = 255; data[o + 1] = 255; data[o + 2] = 255; data[o + 3] = 255;
+      }
+    }
+    return data;
+  }
+
+  function targetBitmapPx(wMm, hMm, targetDpi, maxSidePx) {
+    var dpi = clamp(Number(targetDpi) || 203, 72, 600);
+    var maxSide = clamp(Number(maxSidePx) || 4800, 100, 8192);
+    var rawW = Math.max(1, (Number(wMm) || 50) / 25.4 * dpi);
+    var rawH = Math.max(1, (Number(hMm) || 30) / 25.4 * dpi);
+    var fit = Math.min(1, maxSide / Math.max(rawW, rawH));
+    return {
+      w: Math.max(1, Math.round(rawW * fit)),
+      h: Math.max(1, Math.round(rawH * fit)),
+      dpi: Math.round(dpi * fit)
+    };
   }
 
   function computeContentBounds(data, width, height, whiteThreshold, padPx) {
@@ -1249,6 +1292,8 @@
     parsePastedData: parsePastedData,
     decodeTextBuffer: decodeTextBuffer,
     stripWhiteFromRGBA: stripWhiteFromRGBA,
+    binarizeMonoRGBA: binarizeMonoRGBA,
+    targetBitmapPx: targetBitmapPx,
     computeContentBounds: computeContentBounds,
     normalizeCropNorm: normalizeCropNorm,
     cropPhysicalMm: cropPhysicalMm,
